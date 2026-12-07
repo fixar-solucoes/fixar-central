@@ -503,6 +503,7 @@ function layoutPadrao(){return{
       {id:'t_inicio',nome:'Início',icone:'home',widgets:[W('kpis_almox'),W('valor_estoque',{largura:'metade'}),W('em_falta',{largura:'metade'}),W('ultimas_mov')]},
       {id:'t_alertas',nome:'Alertas',icone:'alert',widgets:[W('alertas')]},
       {id:'t_lancar',nome:'Lançar movimento',icone:'swap',widgets:[W('form_mov',{largura:'doisTercos'}),W('ultimas_mov',{largura:'terco',titulo:'Últimos lançamentos'})]},
+      {id:'t_saidas',nome:'Relatório de saídas',icone:'chart',widgets:[W('rel_saidas')]},
       {id:'t_estoque',nome:'Estoque e valores',icone:'box',widgets:[W('valor_estoque'),W('tabela_estoque')]},
       {id:'t_func',nome:'Estoque por funcionário',icone:'users',widgets:[W('funcionario_itens',{largura:'doisTercos'}),W('entregar_funcionario',{largura:'terco'})]},
       {id:'t_inv',nome:'Inventário',icone:'clip',widgets:[W('inventario'),W('inventario_hist')]},
@@ -532,6 +533,9 @@ function mesclar(l){const p=layoutPadrao();if(!l||typeof l!=='object')return p;
   if(!mig.baixa_montagem&&mt&&mt.telas&&mt.telas.length&&!mt.telas.some(t=>(t.widgets||[]).some(w=>w.tipo==='baixa_montagem'))){mt.telas[0].widgets=(mt.telas[0].widgets||[]).concat([W('baixa_montagem',{largura:'doisTercos'}),W('baixas_montagem',{largura:'terco'})])}
   mig.baixa_montagem=1;
   const al=set.almoxarifado;if(al&&al.telas&&!al.telas.some(t=>(t.widgets||[]).some(w=>w.tipo==='inventario'))){const tinv=p.setores.almoxarifado;const def=layoutPadrao().setores.almoxarifado.telas.find(t=>t.id==='t_inv');if(def)al.telas.splice(Math.min(al.telas.length,5),0,def)}
+  /* relatório de saídas (07/12): entra uma vez no menu do almoxarifado; se apagar depois, não volta */
+  if(!mig.rel_saidas&&al&&al.telas&&!al.telas.some(t=>(t.widgets||[]).some(w=>w.tipo==='rel_saidas'))){const ix=al.telas.findIndex(t=>t.id==='t_lancar');al.telas.splice(ix>=0?ix+1:al.telas.length,0,{id:'t_saidas',nome:'Relatório de saídas',icone:'chart',widgets:[W('rel_saidas')]})}
+  mig.rel_saidas=1;
   return{versao:2,mig,marca:Object.assign(p.marca,l.marca||{}),mensagens:Array.isArray(l.mensagens)?l.mensagens:[],config:Object.assign(p.config,l.config||{}),setores:set}}
 const CFG=()=>LAYOUT.config||{meta:25,meta_por:'montador',produtos:['MONTAGEM'],dias_aviso:30};
 
@@ -1036,6 +1040,53 @@ async function gerarPlanilhaFixar(lista){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='ESTOQUE FIXAR - '+dd.replace(/\//g,'-')+'.xlsx';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);
   return itens.length;
 }
+/* ---------------------------------------------------------------- relatório de saídas: planilha e impressão */
+async function planilhaSaidas(LQ,LM,L,info){
+  const JSZip=await carregaJSZip();
+  const x=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const col=k=>{let s='';k++;while(k){const m=(k-1)%26;s=String.fromCharCode(65+m)+s;k=Math.floor((k-1)/26)}return s};
+  /* estilos: 0 normal · 1 título · 2 subtítulo · 3 cabeçalho · 4 número · 5 R$ · 6 total texto · 7 total número · 8 total R$ */
+  const styles=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0"/><numFmt numFmtId="165" formatCode="&quot;R$&quot; #,##0.00"/></numFmts><fonts count="4"><font><sz val="10"/><name val="Calibri"/></font><font><b/><sz val="15"/><color rgb="FFC2231D"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF6B6A64"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFC2231D"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF3E3E2"/></patternFill></fill></fills><borders count="2"><border/><border><bottom style="thin"><color rgb="FFDDDDDD"/></bottom></border></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="9"><xf/><xf fontId="1" applyFont="1"/><xf fontId="2" applyFont="1"/><xf fontId="3" fillId="2" applyFont="1" applyFill="1"/><xf numFmtId="164" borderId="1" applyNumberFormat="1" applyBorder="1"/><xf numFmtId="165" borderId="1" applyNumberFormat="1" applyBorder="1"/><xf fontId="0" fillId="3" applyFill="1"/><xf numFmtId="164" fillId="3" applyNumberFormat="1" applyFill="1"/><xf numFmtId="165" fillId="3" applyNumberFormat="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const sheet=(titulo,cab,linhas,tipos,larg,total)=>{
+    const c=(r,k,v,t,s)=>{const ref=col(k)+r;if(v==null||v==='')return'';if(t==='n'||t==='r')return`<c r="${ref}" s="${s??(t==='r'?5:4)}"><v>${Math.round((+v||0)*100)/100}</v></c>`;return`<c r="${ref}" t="inlineStr"${s?` s="${s}"`:''}><is><t xml:space="preserve">${x(v)}</t></is></c>`};
+    let rows=`<row r="1">${c(1,0,titulo,'s',1)}</row><row r="2">${c(2,0,'Período: '+info.txt+' ('+info.per+')'+(info.filtro?' · filtro: '+info.filtro:''),'s',2)}</row><row r="4">${cab.map((h,k)=>c(4,k,h,'s',3)).join('')}</row>`;
+    linhas.forEach((l,i)=>{const r=5+i;rows+=`<row r="${r}">${l.map((v,k)=>c(r,k,v,tipos[k])).join('')}</row>`});
+    if(total){const r=5+linhas.length;rows+=`<row r="${r}">${total.map((v,k)=>v==null?`<c r="${col(k)+r}" s="6"/>`:c(r,k,v,tipos[k]==='s'?'s':tipos[k],tipos[k]==='r'?8:tipos[k]==='n'?7:6)).join('')}</row>`}
+    return`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${larg.map((w,k)=>`<col min="${k+1}" max="${k+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData></worksheet>`};
+  const abas=[
+    ['Por quem pegou',sheet('Saídas de material · por quem pegou',['Quem pegou','Tipo','Retiradas','Itens','Valor (R$)','Quem retirou / matrícula'],LQ.map(o=>[o.k,o.t,o.n,o.q,o.v,[...o.pes].join(', ')]),['s','s','n','n','r','s'],[34,13,11,11,15,40],['TOTAL',null,info.n,info.totQ,info.totV,null])],
+    ['Por material',sheet('Saídas de material · por material',['Código','Material','Categoria','Unid.','Saiu','Valor (R$)','Quem pegou'],LM.map(o=>[o.codigo,o.material,o.categoria,o.unidade,o.q,o.v,Object.entries(o.quem).sort((a,b)=>b[1]-a[1]).map(([k,v])=>k+' ('+v+')').join(', ')]),['s','s','s','s','n','r','s'],[12,40,16,7,10,15,60],['TOTAL',null,null,null,info.totQ,info.totV,null])],
+    ['Lista completa',sheet('Saídas de material · lista completa',['Data','Hora','Tipo','Quem pegou','Quem retirou / matrícula','Código','Material','Qtd','Unid.','Valor unit. (R$)','Valor (R$)','Lançado por','Observação'],L.slice().reverse().map(r=>[r.data,r.hora,TIPO_NOME[r.tipo]||r.tipo,r.quem,r.pessoa,r.codigo_material,r.material,r.q,r.unidade,r.vu||'',r.val||'',r.responsavel,r.nota]),['s','s','s','s','s','s','s','n','s','r','r','s','s'],[11,7,14,26,24,12,38,8,7,14,13,18,40],['TOTAL',null,null,null,null,null,null,info.totQ,null,null,info.totV,null,null])]
+  ];
+  const zip=new JSZip();
+  zip.file('[Content_Types].xml',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${abas.map((a,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`);
+  zip.file('_rels/.rels',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  zip.file('xl/workbook.xml',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${abas.map((a,i)=>`<sheet name="${x(a[0])}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets></workbook>`);
+  zip.file('xl/_rels/workbook.xml.rels',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${abas.map((a,i)=>`<Relationship Id="rId${i+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${abas.length+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
+  zip.file('xl/styles.xml',styles);
+  abas.forEach((a,i)=>zip.file(`xl/worksheets/sheet${i+1}.xml`,a[1]));
+  const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='SAIDAS DE MATERIAL - '+info.txt.replace(/\//g,'-')+'.xlsx';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);
+}
+function imprimirSaidas(LQ,LM,info,topM,topQ){
+  const logo=($('.marca img')||{}).src||'';const w=window.open('','_blank');if(!w){toast('O navegador bloqueou a janela. Libere pop-ups para este site.',true);return}
+  const d=new Date(),em=d.toLocaleDateString('pt-BR')+' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  const quem=(SESS&&SESS.usuario&&SESS.usuario.nome)||'';
+  w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Saídas de material · ${esc(info.txt)}</title><style>
+  @page{size:A4;margin:12mm}*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1a1a19;font-size:12px}
+  .faixa{height:6px;background:linear-gradient(90deg,#76180E,#C2231D 55%,#76180E)}.top{display:flex;align-items:center;gap:12px;padding:14px 0 6px}
+  .top img{width:44px;height:44px;border-radius:9px;border:1px solid #ddd;object-fit:contain}.top b{font-size:17px;font-weight:800;display:block}.top span{font-size:12px;color:#6b6a64}
+  .kp{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0 16px}.kp div{border:1px solid #e3e1dc;border-radius:8px;padding:8px 10px}.kp small{display:block;color:#6b6a64;font-size:11px}.kp b{font-size:18px}
+  h2{font-size:14px;margin:18px 0 6px;color:#C2231D}table{width:100%;border-collapse:collapse}th{background:#C2231D;color:#fff;text-align:left;padding:6px 8px;font-size:11px}td{padding:5px 8px;border-bottom:1px solid #eee;vertical-align:top}
+  .n{text-align:right;white-space:nowrap}tfoot td{font-weight:700;background:#f3e3e2}tr{page-break-inside:avoid}.rod{margin-top:18px;font-size:10px;color:#898781}</style></head><body>
+  <div class="faixa"></div><div class="top">${logo?`<img src="${logo}">`:''}<div><b>FIXAR SOLUÇÕES · Saídas de material</b><span>${esc(info.per)} · ${esc(info.txt)}${info.filtro?' · '+esc(info.filtro):''}</span></div></div>
+  <div class="kp"><div><small>Itens que saíram</small><b>${num(info.totQ)}</b></div><div><small>Valor que saiu</small><b>${info.totV?reais(info.totV):'—'}</b></div><div><small>Retiradas</small><b>${num(info.n)}</b></div><div><small>Quem pegou</small><b>${num(info.nq)}</b></div></div>
+  <h2>Por quem pegou</h2><table><thead><tr><th>Quem pegou</th><th>Tipo</th><th class="n">Retiradas</th><th class="n">Itens</th><th class="n">Valor</th><th>O que mais pegou</th></tr></thead><tbody>${LQ.map(o=>`<tr><td><b>${esc(o.k)}</b>${o.pes.size?`<br><small>${esc([...o.pes].slice(0,4).join(', '))}</small>`:''}</td><td>${esc(o.t)}</td><td class="n">${num(o.n)}</td><td class="n">${num(o.q)}</td><td class="n">${o.v?reais(o.v):'—'}</td><td>${esc(topM(o))}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="2">Total</td><td class="n">${num(info.n)}</td><td class="n">${num(info.totQ)}</td><td class="n">${info.totV?reais(info.totV):'—'}</td><td></td></tr></tfoot></table>
+  <h2>Por material</h2><table><thead><tr><th>Material</th><th>Categoria</th><th class="n">Saiu</th><th class="n">Valor</th><th>Quem mais pegou</th></tr></thead><tbody>${LM.map(o=>`<tr><td>${esc(o.material)}</td><td>${esc(o.categoria||'—')}</td><td class="n">${num(o.q)} ${esc(o.unidade)}</td><td class="n">${o.v?reais(o.v):'—'}</td><td>${esc(topQ(o))}</td></tr>`).join('')}</tbody></table>
+  <div class="rod">Fixar Soluções · Central de Operações · emitido em ${esc(em)}${quem?' por '+esc(quem):''}</div>
+  <script>window.onload=()=>setTimeout(()=>print(),300)<\/script></body></html>`);
+  w.document.close();
+}
 function cardH(w,def,corpo,dir,sub){return`<section class="card${w.cor?' cor':''}"><div class="card-h"><span class="card-t">${esc(w.titulo||def.nome)}</span>${sub?`<span class="card-s">${sub}</span>`:''}${dir?`<span class="dir">${dir}</span>`:''}</div><div class="card-b">${corpo}</div></section>`}
 const kpi=(ic,cor,l,v,h)=>`<div class="kpi"><div class="k-ic" style="color:${/warn|crit/.test(cor)?cor:'var(--muted)'}">${ico(ic)}</div><div><div class="k-l">${esc(l)}</div><div class="k-v">${v}</div>${h?`<div class="k-h">${h}</div>`:''}</div></div>`;
 const tag=(t,c)=>`<span class="tag" style="--tg:${c}">${esc(t)}</span>`;
@@ -1072,6 +1123,86 @@ const CAT={
     const mapa=Object.fromEntries(P.est.map(i=>[N(i.codigo),i.material]));
     const l=P.mov.slice(0,40);
     el.innerHTML=cardH(w,CAT.ultimas_mov,l.length?`<div class="tbl"><table><thead><tr><th>Quando</th><th>Tipo</th><th>Material</th><th class="num">Qtd</th><th>Equipe</th></tr></thead><tbody>${l.map(m=>`<tr><td style="white-space:nowrap">${esc(m.data.slice(0,5))} ${esc(m.hora||'')}</td><td>${tag(TIPO_NOME[m.tipo]||m.tipo,TIPO_COR[m.tipo]||'var(--muted)')}</td><td>${esc(mapa[N(m.codigo_material)]||m.codigo_material)}</td><td class="num">${num(m.q)}</td><td>${esc(m.equipe||'—')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="vazio">Sem movimentações.</div>')}},
+  /* ---------- relatório de saídas: quanto material saiu na semana/mês e quem pegou ---------- */
+  rel_saidas:{nome:'Relatório de saídas de material',setores:['almoxarifado'],desc:'Quanto material saiu na semana ou no mês e quem pegou (equipe, funcionário, montagem)',render(el,w){
+    const st=el._st||(el._st={per:'semana',de:'',ate:'',quem:'',busca:'',cat:'',ver:'quem',abre:''});
+    const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+    const deIso=s=>{const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?new Date(+m[1],+m[2]-1,+m[3]):null};
+    const seg0=d=>{const x=new Date(d);x.setHours(0,0,0,0);x.setDate(x.getDate()-((x.getDay()+6)%7));return x};
+    const hj=new Date(P.hoje);hj.setHours(0,0,0,0);
+    const add=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
+    const PER={
+      semana:()=>[seg0(hj),add(seg0(hj),6)],
+      semana_ant:()=>[add(seg0(hj),-7),add(seg0(hj),-1)],
+      mes:()=>[new Date(hj.getFullYear(),hj.getMonth(),1),new Date(hj.getFullYear(),hj.getMonth()+1,0)],
+      mes_ant:()=>[new Date(hj.getFullYear(),hj.getMonth()-1,1),new Date(hj.getFullYear(),hj.getMonth(),0)],
+      datas:()=>[deIso(st.de)||add(hj,-7),deIso(st.ate)||hj]
+    };
+    const PER_NOME={semana:'Esta semana',semana_ant:'Semana passada',mes:'Este mês',mes_ant:'Mês passado',datas:'Escolher datas'};
+    let [ini,fim]=PER[st.per]();if(fim<ini)[ini,fim]=[fim,ini];
+    if(st.per==='datas'){st.de=st.de||iso(ini);st.ate=st.ate||iso(fim)}
+    const est=Object.fromEntries(P.est.map(i=>[N(i.codigo),i]));
+    /* quem pegou: equipe, funcionário (entrega de EPI) ou montador (baixa da montagem) */
+    const quemDe=m=>{
+      if(m.tipo==='MONTAGEM')return{k:'MONTAGEM · '+N(m.responsavel||'—'),t:'Montagem',p:''};
+      const f=String(m.nota||'').match(/^FUNCIONARIO\s+(\S+)\s+(.+)$/i);
+      if(f&&!N(m.equipe))return{k:N(f[2]),t:'Funcionário',p:'mat. '+f[1]};
+      const r=String(m.nota||'').match(/Retirou:\s*([^·]+)/i);
+      return{k:N(m.equipe)||'SEM EQUIPE',t:'Equipe',p:r?r[1].trim():''};
+    };
+    const SAI=['ENTREGA','SAIDA','MONTAGEM'];
+    const noPer=m=>m.d>=ini&&m.d<=fim;
+    const base=P.mov.filter(m=>SAI.includes(m.tipo)&&noPer(m)).map(m=>{const i=est[N(m.codigo_material)]||{};const vu=flo(i.valor_unitario);const q=quemDe(m);
+      return{...m,quem:q.k,qt:q.t,pessoa:q.p,material:i.material||m.codigo_material,categoria:i.categoria||'',unidade:i.unidade||'',vu,val:vu*m.q}});
+    const quens=[...new Set(base.map(r=>r.quem))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+    const cats=[...new Set(base.map(r=>r.categoria).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+    const bq=N(st.busca);
+    const L=base.filter(r=>(!st.quem||r.quem===st.quem)&&(!st.cat||r.categoria===st.cat)&&(!bq||N(r.material+' '+r.codigo_material).includes(bq)));
+    const devol=P.mov.filter(m=>m.tipo==='DEVOLUCAO'&&noPer(m)&&(!st.quem||N(m.equipe)===st.quem)).reduce((t,m)=>t+m.q,0);
+    const totQ=L.reduce((t,r)=>t+r.q,0),totV=L.reduce((t,r)=>t+r.val,0),semValor=new Set(L.filter(r=>!r.vu).map(r=>r.codigo_material)).size;
+    /* agrupamentos */
+    const porQuem={};L.forEach(r=>{const o=porQuem[r.quem]||(porQuem[r.quem]={k:r.quem,t:r.qt,n:0,q:0,v:0,mats:{},pes:new Set()});o.n++;o.q+=r.q;o.v+=r.val;if(r.pessoa)o.pes.add(r.pessoa);
+      const mm=o.mats[r.codigo_material]||(o.mats[r.codigo_material]={material:r.material,unidade:r.unidade,q:0,v:0});mm.q+=r.q;mm.v+=r.val});
+    const LQ=Object.values(porQuem).sort((a,b)=>b.v-a.v||b.q-a.q);
+    const porMat={};L.forEach(r=>{const o=porMat[r.codigo_material]||(porMat[r.codigo_material]={codigo:r.codigo_material,material:r.material,categoria:r.categoria,unidade:r.unidade,q:0,v:0,quem:{}});o.q+=r.q;o.v+=r.val;o.quem[r.quem]=(o.quem[r.quem]||0)+r.q});
+    const LM=Object.values(porMat).sort((a,b)=>b.q-a.q);
+    const topQ=o=>Object.entries(o.quem).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([k,v])=>k+' ('+num(v)+')').join(', ');
+    const topM=o=>{const t=Object.values(o.mats).sort((a,b)=>b.q-a.q)[0];return t?t.material+' ('+num(t.q)+')':'—'};
+    const perTxt=fdate(ini)+' a '+fdate(fim);
+    const corT={Equipe:'var(--s1)','Funcionário':'var(--s6)',Montagem:'var(--s5)'};
+    /* tabelas */
+    let corpo='';
+    if(!L.length)corpo='<div class="vazio">Nenhuma saída de material nesse período'+(st.quem||st.cat||st.busca?' com esses filtros':'')+'.</div>';
+    else if(st.ver==='quem'){
+      corpo=`<div class="tbl" style="max-height:560px"><table><thead><tr><th>Quem pegou</th><th class="num">Retiradas</th><th class="num">Itens</th><th class="num">Valor</th><th>O que mais pegou</th><th></th></tr></thead><tbody>${LQ.map(o=>`<tr><td><b>${esc(o.k)}</b> ${tag(o.t,corT[o.t]||'var(--muted)')}${o.pes.size?`<div style="font-size:11px;color:var(--muted)">${esc([...o.pes].slice(0,4).join(', '))}</div>`:''}</td><td class="num">${num(o.n)}</td><td class="num"><b>${num(o.q)}</b></td><td class="num">${o.v?reais(o.v):'—'}</td><td>${esc(topM(o))}</td><td><button class="btn sm" type="button" data-abre="${esc(o.k)}">${st.abre===o.k?'Fechar':'Ver itens'}</button></td></tr>`+
+        (st.abre===o.k?`<tr><td colspan="6" style="background:var(--bg)"><div class="tbl"><table><thead><tr><th>Material</th><th class="num">Qtd</th><th class="num">Valor</th></tr></thead><tbody>${Object.values(o.mats).sort((a,b)=>b.q-a.q).map(m=>`<tr><td>${esc(m.material)}</td><td class="num">${num(m.q)} ${esc(m.unidade)}</td><td class="num">${m.v?reaisC(m.v):'—'}</td></tr>`).join('')}</tbody></table></div></td></tr>`:'')).join('')}</tbody></table></div>`;
+    }else if(st.ver==='mat'){
+      corpo=`<div class="tbl" style="max-height:560px"><table><thead><tr><th>Material</th><th>Categoria</th><th class="num">Saiu</th><th class="num">Valor</th><th>Quem mais pegou</th></tr></thead><tbody>${LM.map(o=>`<tr><td><b>${esc(o.material)}</b><div style="font-size:11px;color:var(--muted)">${esc(o.codigo)}</div></td><td>${esc(o.categoria||'—')}</td><td class="num"><b>${num(o.q)}</b> ${esc(o.unidade)}</td><td class="num">${o.v?reais(o.v):'—'}</td><td>${esc(topQ(o))}</td></tr>`).join('')}</tbody></table></div>`;
+    }else{
+      corpo=`<div class="tbl" style="max-height:560px"><table><thead><tr><th>Quando</th><th>Quem pegou</th><th>Material</th><th class="num">Qtd</th><th class="num">Valor</th><th>Lançado por</th></tr></thead><tbody>${L.map(r=>`<tr><td style="white-space:nowrap">${esc(String(r.data).slice(0,5))} ${esc(r.hora||'')}</td><td><b>${esc(r.quem)}</b>${r.pessoa?`<div style="font-size:11px;color:var(--muted)">${esc(r.pessoa)}</div>`:''}</td><td>${esc(r.material)}</td><td class="num">${num(r.q)} ${esc(r.unidade)}</td><td class="num">${r.val?reaisC(r.val):'—'}</td><td>${esc(r.responsavel||'')}</td></tr>`).join('')}</tbody></table></div>`;
+    }
+    const dir=`<button class="btn sm" type="button" data-xls ${L.length?'':'disabled'}>${ico('down',14)} Excel</button><button class="btn sm" type="button" data-pdf ${L.length?'':'disabled'}>Imprimir / PDF</button>`;
+    el.innerHTML=cardH(w,CAT.rel_saidas,
+      `<div class="seg" style="margin-bottom:12px">${Object.keys(PER).map(k=>`<button type="button" data-per="${k}" class="${st.per===k?'on':''}">${PER_NOME[k]}</button>`).join('')}</div>
+      ${st.per==='datas'?`<div class="linha"><div><label>De</label><input type="date" data-de value="${esc(st.de)}" max="${iso(hj)}"></div><div><label>Até</label><input type="date" data-ate value="${esc(st.ate)}" max="${iso(hj)}"></div></div>`:''}
+      <div class="linha"><select data-quem><option value="">Todos (equipes, funcionários e montagem)</option>${quens.map(q=>`<option${st.quem===q?' selected':''}>${esc(q)}</option>`).join('')}</select><select data-cat><option value="">Todas as categorias</option>${cats.map(c=>`<option${st.cat===c?' selected':''}>${esc(c)}</option>`).join('')}</select><input data-b placeholder="Buscar material…" value="${esc(st.busca)}"></div>
+      <div class="kpis" style="margin-bottom:14px">${kpi('box','var(--s1)','Itens que saíram',num(totQ),perTxt)}${kpi('chart','var(--s3)','Valor que saiu',totV?reais(totV):'—',semValor?semValor+' material(is) sem valor cadastrado':'quantidade × valor unitário')}${kpi('swap','var(--s2)','Retiradas',num(L.length),'lançamentos de saída')}${kpi('users','var(--s6)','Quem pegou',num(LQ.length),devol?num(devol)+' itens devolvidos no período':'equipes / pessoas')}</div>
+      <div class="seg" style="margin-bottom:12px"><button type="button" data-ver="quem" class="${st.ver==='quem'?'on':''}">Por quem pegou</button><button type="button" data-ver="mat" class="${st.ver==='mat'?'on':''}">Por material</button><button type="button" data-ver="lista" class="${st.ver==='lista'?'on':''}">Lista completa</button></div>
+      ${corpo}
+      <div style="font-size:11px;color:var(--muted);margin-top:10px">Conta como saída: entregas para equipe, entregas de EPI/ferramenta para funcionário e baixas da montagem. O sistema guarda os últimos ${120} dias de movimentações na tela.</div>`,dir,esc(PER_NOME[st.per])+' · '+esc(perTxt));
+    const re=()=>CAT.rel_saidas.render(el,w);
+    $$('[data-per]',el).forEach(b=>b.onclick=()=>{st.per=b.dataset.per;st.abre='';if(st.per==='datas'){st.de='';st.ate=''}re()});
+    $$('[data-ver]',el).forEach(b=>b.onclick=()=>{st.ver=b.dataset.ver;re()});
+    $$('[data-abre]',el).forEach(b=>b.onclick=()=>{st.abre=st.abre===b.dataset.abre?'':b.dataset.abre;re()});
+    const de=$('[data-de]',el),ate=$('[data-ate]',el);
+    if(de)de.onchange=()=>{st.de=de.value;re()};if(ate)ate.onchange=()=>{st.ate=ate.value;re()};
+    $('[data-quem]',el).onchange=e=>{st.quem=e.target.value;st.abre='';re()};
+    $('[data-cat]',el).onchange=e=>{st.cat=e.target.value;re()};
+    let tb;$('[data-b]',el).oninput=e=>{clearTimeout(tb);tb=setTimeout(()=>{st.busca=e.target.value;re();const i=$('[data-b]',el);if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}},350)};
+    const info={per:PER_NOME[st.per],txt:perTxt,filtro:[st.quem,st.cat,st.busca&&'busca: '+st.busca].filter(Boolean).join(' · '),totQ,totV,n:L.length,nq:LQ.length};
+    $('[data-xls]',el).onclick=async b=>{const bt=b.currentTarget;bt.disabled=true;try{await planilhaSaidas(LQ,LM,L,info);toast('Planilha gerada')}catch(err){toast(err.message,true)}bt.disabled=false};
+    $('[data-pdf]',el).onclick=()=>imprimirSaidas(LQ,LM,info,topM,topQ);
+  }},
   tabela_estoque:{nome:'Estoque do almoxarifado',setores:['almoxarifado'],desc:'Tabela completa com busca e filtro por categoria',render(el,w){
     const cats=[...new Set(P.est.map(i=>i.categoria).filter(Boolean))].sort();
     el.innerHTML=cardH(w,CAT.tabela_estoque,`<div class="linha"><input placeholder="Buscar material ou código…" data-b><select data-c><option value="">Todas as categorias</option>${cats.map(c=>`<option>${esc(c)}</option>`).join('')}</select></div><div class="tbl" style="max-height:560px"><table><thead><tr><th class="sel-c"><input type="checkbox" data-selall title="Marcar todos que estão na lista"></th><th>Código</th><th>Material</th><th>Categoria</th><th class="num">Saldo</th><th class="num">Mínimo</th><th class="num">Valor unit.</th><th class="num">Valor total</th><th>Local</th></tr></thead><tbody data-t></tbody></table></div><div class="sel-barra hide" data-selbar><span data-selqt></span><label class="sel-so"><input type="checkbox" data-selso> só os marcados</label><button class="btn" type="button" data-sellimpa>Limpar</button><button class="btn" type="button" data-selxls title="Gera uma planilha no padrão Fixar só com os itens marcados">${ico('down')}Planilha Fixar</button><button class="btn pri" type="button" data-selver>Ver lista para print</button></div>`,`<button class="btn" type="button" data-xls title="Gera a planilha CONTROLE DE SUPRIMENTOS no padrão do e-mail">${ico('down')}Planilha padrão EDP</button>`);
