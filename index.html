@@ -436,6 +436,7 @@ const store={get(k){try{return JSON.parse(localStorage.getItem('fx_'+k))}catch(e
 
 /* ---------------------------------------------------------------- ícones */
 const ICP={
+  qr:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M21 14v.01M14 21h3M21 18v3"/>',
   home:'<path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/>',
   box:'<path d="M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8"/>',
   swap:'<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
@@ -504,7 +505,7 @@ function layoutPadrao(){return{
       {id:'t_alertas',nome:'Alertas',icone:'alert',widgets:[W('alertas')]},
       {id:'t_intel',nome:'Estoque inteligente',icone:'gauge',widgets:[W('estoque_inteligente')]},
       {id:'t_lancar',nome:'Lançar movimento',icone:'swap',widgets:[W('form_mov',{largura:'doisTercos'}),W('ultimas_mov',{largura:'terco',titulo:'Últimos lançamentos'})]},
-      {id:'t_baixam',nome:'Baixa da montagem',icone:'clip',widgets:[W('baixa_montagem',{largura:'doisTercos'}),W('baixas_montagem',{largura:'terco'})]},
+      {id:'t_qr',nome:'QR dos materiais',icone:'qr',widgets:[W('qr_materiais')]},
       {id:'t_plano',nome:'Planejamento de Montagem',icone:'gauge',widgets:[W('plano_montagem')]},
       {id:'t_saidas',nome:'Relatório de saídas',icone:'chart',widgets:[W('rel_saidas')]},
       {id:'t_estoque',nome:'Estoque e valores',icone:'box',widgets:[W('valor_estoque'),W('tabela_estoque')]},
@@ -520,7 +521,8 @@ function layoutPadrao(){return{
       {id:'t_ca',nome:'CA dos EPIs',icone:'star',widgets:[W('cad_ca')]}
     ]},
     montagem:{telas:[
-      {id:'t_lancar',nome:'Lançar produção',icone:'clip',widgets:[W('form_montagem',{largura:'metade'}),W('meu_mes',{largura:'metade'}),W('baixa_montagem',{largura:'doisTercos'}),W('baixas_montagem',{largura:'terco'})]},
+      {id:'t_lancar',nome:'Lançar produção',icone:'clip',widgets:[W('form_montagem',{largura:'metade'}),W('meu_mes',{largura:'metade'})]},
+      {id:'t_saida',nome:'Dar saída de material',icone:'swap',widgets:[W('form_mov',{largura:'doisTercos',titulo:'Dar saída de material'}),W('baixas_montagem',{largura:'terco'})]},
       {id:'t_painel',nome:'Painel da montagem',icone:'chart',widgets:[W('kpis_montagem'),W('montagem_hoje'),W('grafico_montagem',{largura:'doisTercos'}),W('ranking_montadores',{largura:'terco'}),W('mes_montagem')]}
     ]},
     gerente_base:{telas:[
@@ -551,6 +553,13 @@ function mesclar(l){const p=layoutPadrao();if(!l||typeof l!=='object')return p;
   /* planejamento de montagem (28/12): entra uma vez no menu do almoxarifado, depois da Baixa da montagem */
   if(!mig.plano_mont&&al&&al.telas&&!al.telas.some(t=>(t.widgets||[]).some(w=>w.tipo==='plano_montagem'))){const ix=al.telas.findIndex(t=>t.id==='t_baixam');al.telas.splice(ix>=0?ix+1:al.telas.length,0,{id:'t_plano',nome:'Planejamento de Montagem',icone:'gauge',widgets:[W('plano_montagem')]})}
   mig.plano_mont=1;
+  /* 29/12: Lançar movimento virou Saída / Entrada / Devolução; sai a Baixa da montagem, o montador ganha "Dar saída" e entra o QR dos materiais */
+  if(!mig.saida_unica){
+    const semBaixa=t=>({...t,widgets:(t.widgets||[]).filter(w=>w.tipo!=='baixa_montagem'&&w.tipo!=='baixas_montagem')});
+    [al,mt].forEach(x=>{if(x&&x.telas)x.telas=x.telas.map(semBaixa).filter(t=>t.widgets.length||t.id!=='t_baixam')});
+    if(al&&al.telas&&!al.telas.some(t=>t.widgets.some(w=>w.tipo==='qr_materiais'))){const ix=al.telas.findIndex(t=>t.id==='t_lancar');al.telas.splice(ix>=0?ix+1:al.telas.length,0,{id:'t_qr',nome:'QR dos materiais',icone:'qr',widgets:[W('qr_materiais')]})}
+    if(mt&&mt.telas){mt.telas=mt.telas.filter(t=>t.id!=='t_saida');mt.telas.splice(Math.min(1,mt.telas.length),0,{id:'t_saida',nome:'Dar saída de material',icone:'swap',widgets:[W('form_mov',{largura:'doisTercos',titulo:'Dar saída de material'}),W('baixas_montagem',{largura:'terco'})]})}}
+  mig.saida_unica=1;
   return{versao:2,mig,marca:Object.assign(p.marca,l.marca||{}),mensagens:Array.isArray(l.mensagens)?l.mensagens:[],config:Object.assign(p.config,l.config||{}),setores:set}}
 const CFG=()=>LAYOUT.config||{meta:25,meta_por:'montador',produtos:['MONTAGEM'],dias_aviso:30};
 
@@ -605,7 +614,7 @@ async function api(acao,corpo={}){
   if(grava&&j.dados){juntar(j,!!v);FRESCO=Date.now()}
   return j;
 }
-const GRAVA={movimentar:1,inventario:1,baixa_montagem:1,montagem:1,material_novo:1,entregar_func:1,devolver_func:1,funcionario_salvar:1,epi_salvar:1,km:1,medidor:1,fechamento:1};
+const GRAVA={movimentar:1,devolucao_montagem:1,inventario:1,baixa_montagem:1,montagem:1,material_novo:1,entregar_func:1,devolver_func:1,funcionario_salvar:1,epi_salvar:1,km:1,medidor:1,fechamento:1};
 let FRESCO=0;
 /* versões das tabelas que este aparelho já tem; depois de 30 minutos busca tudo de novo */
 function versSei(){return DADOS&&DADOS.__v&&Date.now()-(DADOS.__em||0)<18e5?DADOS.__v:null}
@@ -634,11 +643,12 @@ async function demoApi(acao,c){
   if(acao==='dados'){const L={master:Object.keys(DB),almoxarifado:['estoque','movimentacoes','veiculos','medidores','equipes','limites_carro','funcionarios','epi_cadastro','entregas_funcionario','inventarios'],seguranca:['estoque','funcionarios','epi_cadastro','entregas_funcionario'],montagem:['producao_montagem','funcionarios'],gerente_base:['fechamento_bases','fechamento_producao','metas_bases']}[u.setor];
     const out={};L.forEach(k=>{let v=DB[k].map(o=>({...o}));if(u.setor==='gerente_base'&&k!=='equipes')v=v.filter(r=>N(r.base)===N(u.base));out[k]=v});
     if(u.setor==='master'||u.setor==='almoxarifado')out.saldo_equipes=saldoEq(DB.movimentacoes);
-    if(u.setor==='montagem'){const lm=(CFG().materiais_montagem||[]).map(N);out.materiais_montagem=DB.estoque.filter(r=>lm.includes(N(r.codigo))).map(r=>({codigo:r.codigo,material:r.material,unidade:r.unidade,quantidade:r.quantidade}));out.baixas_montagem=DB.movimentacoes.filter(r=>N(r.tipo)==='MONTAGEM').map(r=>({...r}))}
+    if(u.setor==='montagem'){const lm=(CFG().materiais_montagem||[]).map(N);out.materiais_montagem=DB.estoque.map(r=>({codigo:r.codigo,material:r.material,unidade:r.unidade,quantidade:r.quantidade}));out.baixas_montagem=DB.movimentacoes.filter(r=>N(r.tipo)==='MONTAGEM'||(N(r.tipo)==='DEVOLUCAO'&&!r.equipe)).map(r=>({...r}))}
     out.agora=agora();return{dados:out}}
   if(acao==='baixa_montagem'){const lm=(CFG().materiais_montagem||[]).map(N);const its=(c.itens||[]).filter(i=>int(i.qtd)>0);if(!its.length)throw new Error('Coloque a quantidade de pelo menos um material.');
-    const pl=its.map(i=>{const it=DB.estoque.find(x=>N(x.codigo)===N(i.codigo));if(!it||!lm.includes(N(i.codigo)))throw new Error('O material '+i.codigo+' não está na lista da montagem.');if(int(it.quantidade)<int(i.qtd))throw new Error('O almoxarifado tem '+int(it.quantidade)+' de '+it.material+' e foram lançados '+int(i.qtd)+'. Fale com o almoxarifado.');return{it,q:int(i.qtd)}});
+    const pl=its.map(i=>{const it=DB.estoque.find(x=>N(x.codigo)===N(i.codigo));if(!it)throw new Error('O material '+i.codigo+' não existe.');if(int(it.quantidade)<int(i.qtd))throw new Error('O almoxarifado tem '+int(it.quantidade)+' de '+it.material+' e foram lançados '+int(i.qtd)+'. Fale com o almoxarifado.');return{it,q:int(i.qtd)}});
     const t=agora(),quem=String(u.nome).toUpperCase();return{feitos:pl.map(x=>{DB.movimentacoes.push({data:t.data,hora:t.hora,tipo:'MONTAGEM',codigo_material:x.it.codigo,quantidade:String(x.q),equipe:'MONTAGEM',veiculo:'',responsavel:quem,nota:c.nota||''});x.it.quantidade=String(int(x.it.quantidade)-x.q);return{codigo:x.it.codigo,material:x.it.material,qtd:x.q,almox:int(x.it.quantidade)}})}}
+  if(acao==='devolucao_montagem'){const t=agora();return{feitos:c.itens.map(i=>{const it=DB.estoque.find(x=>N(x.codigo)===N(i.codigo)),q=int(i.qtd);it.quantidade=String(int(it.quantidade)+q);DB.movimentacoes.push({data:t.data,hora:t.hora,tipo:'DEVOLUCAO',codigo_material:it.codigo,quantidade:String(q),equipe:'',veiculo:'',responsavel:u.nome,nota:c.nota||''});return{codigo:it.codigo,material:it.material,qtd:q,almox:int(it.quantidade)}})}}
   if(acao==='movimentar'){c.itens=c.itens.map(i=>{if(!i.novo)return i;const nome=N(i.novo.material);let it=DB.estoque.find(x=>N(x.material)===nome);
       if(!it){let n=DB.estoque.length+1,cod;do{cod='NOVO'+String(n++).padStart(3,'0')}while(DB.estoque.some(x=>x.codigo===cod));it={codigo:cod,material:nome,categoria:N(i.novo.categoria)||'OUTROS',unidade:N(i.novo.unidade)||'UN',quantidade:'0',estoque_minimo:i.novo.estoque_minimo||'',valor_unitario:i.novo.valor_unitario||'',prateleira:'',posicao:''};DB.estoque.push(it)}
       if(c.tipo==='ENTREGA'&&int(it.quantidade)<int(i.qtd)){const t=agora();DB.movimentacoes.push({data:t.data,hora:t.hora,tipo:'ENTRADA',codigo_material:it.codigo,quantidade:String(int(i.qtd)-int(it.quantidade)),equipe:'',veiculo:'',responsavel:u.nome,nota:'ENTRADA AUTOMATICA - MATERIAL NOVO LANCADO NA ENTREGA'});it.quantidade=String(int(i.qtd))}
@@ -758,7 +768,7 @@ function prep(){
   P.mont=(D.producao_montagem||[]).map(r=>({...r,d:pdate(r.data),q:int(r.quantidade),m:String(r.montador||'').trim().toUpperCase()})).filter(r=>r.d);
   const lmm=(CFG().materiais_montagem||[]).map(N);
   P.matMont=(D.materiais_montagem||P.est.filter(i=>N(i.categoria).includes('MONTAGEM')||lmm.includes(N(i.codigo)))).map(r=>({codigo:r.codigo,material:r.material,unidade:r.unidade,q:int(r.quantidade)})).sort((a,b)=>String(a.material).localeCompare(String(b.material),'pt-BR'));
-  P.baixas=(D.baixas_montagem?D.baixas_montagem.map(r=>({...r,d:pdate(r.data),q:int(r.quantidade),tipo:'MONTAGEM'})).filter(r=>r.d):P.mov.filter(m=>m.tipo==='MONTAGEM')).sort((a,b)=>+b.d-+a.d||String(b.hora).localeCompare(String(a.hora)));
+  P.baixas=(D.baixas_montagem?D.baixas_montagem.map(r=>({...r,d:pdate(r.data),q:int(r.quantidade),tipo:N(r.tipo)||'MONTAGEM'})).filter(r=>r.d):P.mov.filter(m=>m.tipo==='MONTAGEM'||(m.tipo==='DEVOLUCAO'&&!m.equipe))).sort((a,b)=>+b.d-+a.d||String(b.hora).localeCompare(String(a.hora)));
   P.montadores=[...new Set([...P.func.filter(f=>/MONTA/.test(N(f.funcao))&&N(f.situacao)!=='INATIVO').map(f=>f.nome),...P.mont.map(r=>r.m)])].filter(Boolean).sort();
 }
 const reais=v=>(+v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0});
@@ -791,7 +801,7 @@ function montarNav(){
     h+=`<div class="grupo">Administração</div>`+item('m_editor','Editor de telas','edit')+item('m_acessos','Acessos','key');
   }else telasDo(u.setor).filter(t=>!OCULTAS_TELAS.includes(u.setor+'::'+t.id)).forEach(t=>h+=item(u.setor+'::'+t.id,t.nome,t.icone,badge(t)));
   nav.innerHTML=h;
-  $$('.nav',nav).forEach(b=>b.onclick=()=>{abrir(b.dataset.tela);$('#lado').classList.remove('aberto')});
+  $$('.nav',nav).forEach(b=>b.onclick=()=>{QR_SAIR='';abrir(b.dataset.tela);$('#lado').classList.remove('aberto')});
   montarBarraCel();
 }
 /* ---------------------------------------------------------------- modo celular / computador */
@@ -849,7 +859,7 @@ function abrirApp(){
   $('#uSetor').textContent=SETOR_NOME[u.setor]+(u.base?' · '+u.base:'');
   const ult=store.get('ultima_tela');
   const primeira=u.setor==='master'?'m_geral':u.setor+'::'+((telasDo(u.setor)[0]||{}).id||'');
-  abrir(ult&&(u.setor==='master'?!oculta(ult):String(ult).startsWith(u.setor+'::')&&!OCULTAS_TELAS.includes(ult))?ult:primeira);
+  if(!(QR_SAIR&&abrirSaidaQR()))abrir(ult&&(u.setor==='master'?!oculta(ult):String(ult).startsWith(u.setor+'::')&&!OCULTAS_TELAS.includes(ult))?ult:primeira);
   setTimeout(()=>{if(['almoxarifado','master'].includes(u.setor)&&!estoqueMudo()&&emFalta().length)toast(''+emFalta().length+' item(ns) do estoque abaixo do mínimo — veja em Alertas.',true);
     if((u.setor==='seguranca'||(u.setor==='master'&&!OCULTOS_SETORES.includes('seguranca')))&&alertasSST())toast(''+alertasSST()+' EPI/CA vencido ou vencendo — veja no Painel SST.',true)},900);
 }
@@ -1232,7 +1242,7 @@ function cardH(w,def,corpo,dir,sub){return`<section class="card${w.cor?' cor':''
 const kpi=(ic,cor,l,v,h)=>`<div class="kpi"><div class="k-ic" style="color:${/warn|crit/.test(cor)?cor:'var(--muted)'}">${ico(ic)}</div><div><div class="k-l">${esc(l)}</div><div class="k-v">${v}</div>${h?`<div class="k-h">${h}</div>`:''}</div></div>`;
 const tag=(t,c)=>`<span class="tag" style="--tg:${c}">${esc(t)}</span>`;
 const TIPO_COR={MONTAGEM:'var(--s5)',ENTRADA:'var(--s3)',ENTREGA:'var(--s1)',USO:'var(--s2)',DEVOLUCAO:'var(--s6)',SAIDA:'var(--s1)',AJUSTE:'var(--s4)'};
-const TIPO_NOME={MONTAGEM:'Baixa montagem',ENTRADA:'Entrada',ENTREGA:'Entrega',USO:'Uso',DEVOLUCAO:'Devolução',SAIDA:'Entrega',AJUSTE:'Ajuste (inventário)'};
+const TIPO_NOME={MONTAGEM:'Saída montagem',ENTRADA:'Entrada',ENTREGA:'Saída',USO:'Uso',DEVOLUCAO:'Devolução',SAIDA:'Saída',AJUSTE:'Ajuste (inventário)'};
 function hbars(rows,fmt){const mx=Math.max(1,...rows.map(r=>r.v));return rows.map((r,i)=>`<div class="hbar"><div class="hbar-h"><span>${esc(r.l)}</span><span>${fmt(r.v)}</span></div><div class="hbar-tr"><i style="width:${Math.max(.6,r.v/mx*100)}%;background:${/good|warn|crit/.test(r.c||'')?r.c:'#7f8a9c'}"></i></div></div>`).join('')}
 function linha(series,labels,fmt){
   const Wd=1000,H=240,ml=42,mr=12,mt=10,mb=24;const mx=Math.max(1,...series.flatMap(s=>s.v));
@@ -1373,10 +1383,13 @@ const CAT={
     const f=()=>{const e=$('[data-e]',el).value,it=Object.entries(P.saldo[e]||{}).sort((a,b)=>b[1]-a[1]);
       $('[data-t]',el).innerHTML=it.length?`<div class="tbl"><table><thead><tr><th>Material</th><th class="num">No carro</th></tr></thead><tbody>${it.map(([c,q])=>`<tr><td>${esc((mapa[c]||{}).material||c)}<div style="font-size:11px;color:var(--muted)">${esc(c)}</div></td><td class="num">${num(q)} ${esc((mapa[c]||{}).unidade||'')}</td></tr>`).join('')}</tbody></table></div>`:'<div class="vazio">Esta equipe não tem material registrado.</div>'};
     $('[data-e]',el).onchange=f;f()}},
-  form_mov:{nome:'Lançar movimento',setores:['almoxarifado'],desc:'Entrada, entrega, uso e devolução (substitui o bot)',render(el,w){
-    let tipo='ENTREGA',cart=[];
-    el.innerHTML=cardH(w,CAT.form_mov,`<div class="seg" data-tipos style="margin-bottom:14px">${['ENTREGA','ENTRADA','USO','DEVOLUCAO'].map(t=>`<button type="button" data-t="${t}">${TIPO_NOME[t]}</button>`).join('')}</div><div class="mov-dica" data-dica></div>
-      <div class="linha"><div data-eqw><label>Equipe</label><select data-eq>${P.equipes.map(e=>`<option>${esc(e)}</option>`).join('')}</select></div><div data-quemw><label data-queml>Quem retirou</label><input data-quem placeholder="nome (opcional)"></div><div><label>Nota / observação</label><input data-nota placeholder="opcional (ex.: NF 1234)"></div></div>
+  form_mov:{nome:'Lançar movimento',setores:['almoxarifado','montagem'],desc:'Saída, entrada e devolução de qualquer material',render(el,w){
+    let tipo='SAIDA',cart=[];
+    /* SO = montador: só saída e devolução, sempre para a montagem. MONT = destino montagem; os outros destinos são as equipes, que levam no carro */
+    const SO=SESS.usuario.setor==='montagem',MONT='__M',NOME={SAIDA:'Saída',ENTRADA:'Entrada',DEVOLUCAO:'Devolução'},EST=P.est.length?P.est:P.matMont;
+    const dest=()=>SO?MONT:S('[data-eq]').value,equipe=()=>{const d=dest();return tipo==='ENTRADA'||d===MONT?'':d};
+    el.innerHTML=cardH(w,CAT.form_mov,`<div class="seg" data-tipos style="margin-bottom:14px">${(SO?['SAIDA','DEVOLUCAO']:['SAIDA','ENTRADA','DEVOLUCAO']).map(t=>`<button type="button" data-t="${t}">${NOME[t]}</button>`).join('')}</div><div class="mov-dica" data-dica></div>
+      <div class="linha"><div data-eqw${SO?' class="hide"':''}><label data-eql>Para quem</label><select data-eq><option value="">Escolha…</option><option value="__M">Montagem</option>${P.equipes.map(e=>`<option>${esc(e)}</option>`).join('')}</select></div><div data-quemw><label data-queml>Quem retirou</label><input data-quem list="dl-quem-mov" placeholder="nome (opcional)"><datalist id="dl-quem-mov">${P.montadores.map(m=>`<option>${esc(m)}</option>`).join('')}</datalist></div><div><label>Nota / observação</label><input data-nota placeholder="opcional (ex.: NF 1234)"></div></div>
       <label>Material</label><div style="position:relative"><input data-busca placeholder="Digite nome ou código do material…" autocomplete="off"><div class="sug hide" data-sug></div></div>
       <button type="button" data-novolink class="link-acao">${ico('plus')}Material não está na lista? Cadastrar novo</button>
       <div class="hide caixa-novo" data-novow>
@@ -1391,25 +1404,25 @@ const CAT={
       </div>
       <ul class="carrinho" data-cart></ul><div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><span data-res style="margin-right:auto;font-size:12.5px;color:var(--ink-2);align-self:center"></span><button class="btn" type="button" data-limpar>Limpar</button><button class="btn pri" type="button" data-ok disabled>Confirmar lançamento</button></div>`,null,'baixa e soma no estoque na hora');
     const S=s=>$(s,el);
-    const opcoes=()=>{const t=N(S('[data-busca]').value);let base=P.est;
-      if(tipo==='USO'||tipo==='DEVOLUCAO'){const sal=P.saldo[S('[data-eq]').value]||{};base=P.est.filter(i=>sal[N(i.codigo)]>0).map(i=>({...i,carro:sal[N(i.codigo)]}))}
+    const opcoes=()=>{const t=N(S('[data-busca]').value);let base=EST;
+      if(tipo==='DEVOLUCAO'&&!dest())base=[];else if(tipo==='DEVOLUCAO'&&equipe()){const sal=P.saldo[equipe()]||{};base=EST.filter(i=>sal[N(i.codigo)]>0).map(i=>({...i,carro:sal[N(i.codigo)]}))}
       return base.filter(i=>!t||N(i.material+' '+i.codigo).includes(t)).slice(0,30)};
     const desenhaSug=()=>{const l=opcoes(),sg=S('[data-sug]'),txt=S('[data-busca]').value.trim();if(!txt&&document.activeElement!==S('[data-busca]')){sg.classList.add('hide');return}
-      const naoTem=txt.length>=2&&!P.est.some(i=>N(i.material)===N(txt));
+      const naoTem=txt.length>=2&&!EST.some(i=>N(i.material)===N(txt));
       const bNovo=(tipo==='ENTRADA'&&naoTem)?`<button type="button" data-novo><span>Cadastrar novo material: <b>${esc(txt)}</b></span><small>não está na lista</small></button>`
-        :(tipo==='ENTREGA'&&naoTem&&!l.length)?`<button type="button" data-irent><span>Material novo? <b>Cadastre primeiro pela Entrada</b></span><small>ir para Entrada</small></button>`:'';
-      sg.innerHTML=(!l.length&&bNovo)?bNovo:(l.length?l.map(i=>`<button type="button" data-cod="${esc(i.codigo)}"><span>${esc(i.material)} <small>${esc(i.codigo)}</small></span><small>${i.carro!=null?'no carro: '+num(i.carro):'almox: '+num(i.q)}</small></button>`).join(''):'<div class="vazio">Nenhum material'+(tipo==='USO'||tipo==='DEVOLUCAO'?' no carro desta equipe':'')+'.</div>')+bNovo;sg.classList.remove('hide')};
-    const info=c=>{if(c.novo){const q=int(c.qtd);return{neg:false,txt:tipo==='ENTRADA'?'Material novo · Almox: 0 → '+num(q):'Material novo · entra '+num(q)+' no almox e vai para a equipe'}}const q=int(c.qtd),al=int((P.est.find(i=>i.codigo===c.codigo)||{}).q),ca=(P.saldo[S('[data-eq]').value]||{})[N(c.codigo)]||0;
-      const p={ENTREGA:[['Almox',al,al-q],['Equipe',ca,ca+q]],ENTRADA:[['Almox',al,al+q]],USO:[['Equipe',ca,ca-q]],DEVOLUCAO:[['Equipe',ca,ca-q],['Almox',al,al+q]]}[tipo];
+        :(tipo==='SAIDA'&&!SO&&naoTem&&!l.length)?`<button type="button" data-irent><span>Material novo? <b>Cadastre primeiro pela Entrada</b></span><small>ir para Entrada</small></button>`:'';
+      sg.innerHTML=(!l.length&&bNovo)?bNovo:(l.length?l.map(i=>`<button type="button" data-cod="${esc(i.codigo)}"><span>${esc(i.material)} <small>${esc(i.codigo)}</small></span><small>${i.carro!=null?'no carro: '+num(i.carro):'almox: '+num(i.q)}</small></button>`).join(''):'<div class="vazio">'+(tipo==='DEVOLUCAO'&&!dest()?'Escolha primeiro quem está devolvendo':'Nenhum material'+(tipo==='DEVOLUCAO'&&equipe()?' no carro desta equipe':''))+'.</div>')+bNovo;sg.classList.remove('hide')};
+    const info=c=>{if(c.novo){const q=int(c.qtd);return{neg:false,txt:tipo==='ENTRADA'?'Material novo · Almox: 0 → '+num(q):'Material novo · entra '+num(q)+' no almox e vai para a equipe'}}const q=int(c.qtd),al=int((EST.find(i=>i.codigo===c.codigo)||{}).q),eq=equipe(),ca=(P.saldo[eq]||{})[N(c.codigo)]||0;
+      const p=tipo==='SAIDA'?[['Almox',al,al-q]].concat(eq?[['Equipe',ca,ca+q]]:[]):tipo==='ENTRADA'?[['Almox',al,al+q]]:(eq?[['Equipe',ca,ca-q]]:[]).concat([['Almox',al,al+q]]);
       return{neg:p.some(x=>x[2]<0),txt:p.map(x=>x[0]+': '+num(x[1])+' → '+num(x[2])).join(' · ')}};
     const desenhaCart=()=>{S('[data-cart]').innerHTML=cart.map((c,i)=>{const f=info(c);return`<li><span>${esc(c.material)} <small style="color:var(--muted)">${c.novo?'<span class="novo-tag">NOVO</span>':esc(c.codigo)}</small><small class="mov-info${f.neg?' neg':''}" data-inf="${i}">${f.txt}</small></span><input type="number" min="1" value="${c.qtd}" data-q="${i}"><button class="ib" type="button" data-rm="${i}">${ico('x')}</button></li>`}).join('');
       S('[data-ok]').disabled=!cart.length;S('[data-res]').textContent=cart.length?cart.length+' item(ns) no lançamento':'Escolha os materiais acima.';
       $$('[data-q]',el).forEach(x=>x.oninput=()=>{cart[x.dataset.q].qtd=int(x.value);const f=info(cart[x.dataset.q]),s=$('[data-inf="'+x.dataset.q+'"]',el);s.textContent=f.txt;s.classList.toggle('neg',f.neg)});$$('[data-rm]',el).forEach(x=>x.onclick=()=>{cart.splice(x.dataset.rm,1);desenhaCart()})};
-    const setTipo=t=>{tipo=t;$$('[data-t]',el).forEach(b=>b.classList.toggle('on',b.dataset.t===t));S('[data-eqw]').style.visibility=t==='ENTRADA'?'hidden':'visible';
-      el.dataset.mov=(t==='ENTREGA'||t==='USO')?'sai':'ent';
-      S('[data-dica]').textContent={ENTREGA:'Saída do almoxarifado para o carro da equipe.',ENTRADA:'Entrada no almoxarifado (compra / NF).',USO:'Consumo em obra: baixa do carro da equipe.',DEVOLUCAO:'Devolução: sai do carro e volta para o almoxarifado'}[t];
-      S('[data-quemw]').style.display=(t==='ENTREGA'||t==='DEVOLUCAO')?'':'none';S('[data-queml]').textContent=t==='ENTREGA'?'Quem retirou':'Quem devolveu';
-      S('[data-ok]').textContent='Confirmar '+TIPO_NOME[t].toLowerCase();cart=[];S('[data-novow]').classList.add('hide');S('[data-novolink]').style.display=t==='ENTRADA'?'':'none';desenhaCart()};
+    const setTipo=t=>{tipo=t;$$('[data-t]',el).forEach(b=>b.classList.toggle('on',b.dataset.t===t));S('[data-eqw]').style.display=t==='ENTRADA'?'none':'';S('[data-eql]').textContent=t==='SAIDA'?'Para quem':'Quem está devolvendo';
+      el.dataset.mov=t==='SAIDA'?'sai':'ent';
+      S('[data-dica]').textContent={SAIDA:SO?'Escolha o material que você pegou. Sai do estoque na hora.':'Sai do almoxarifado. Para equipe, o material vai para o carro dela.',ENTRADA:'Entrada no almoxarifado (compra / NF).',DEVOLUCAO:'O material volta para o almoxarifado.'}[t];
+      S('[data-quemw]').style.display=t==='ENTRADA'?'none':'';S('[data-queml]').textContent=t==='SAIDA'?'Quem pegou':'Quem devolveu';
+      S('[data-ok]').textContent='Confirmar '+NOME[t].toLowerCase();cart=[];S('[data-novow]').classList.add('hide');S('[data-novolink]').style.display=t==='ENTRADA'?'':'none';desenhaCart()};
     $$('[data-t]',el).forEach(b=>b.onclick=()=>setTipo(b.dataset.t));
     S('[data-busca]').oninput=desenhaSug;S('[data-busca]').onfocus=desenhaSug;
     S('[data-busca]').onblur=()=>setTimeout(()=>S('[data-sug]').classList.add('hide'),180);
@@ -1429,26 +1442,53 @@ const CAT={
       if(ja){if(!cart.find(c=>c.codigo===ja.codigo))cart.push({codigo:ja.codigo,material:ja.material,qtd:1});toast('Esse material já existe no estoque — usei o cadastrado ('+ja.codigo+').')}
       else if(!cart.find(c=>c.novo&&N(c.material)===N(d.material)))cart.push({codigo:'NOVO-'+Date.now(),material:d.material,novo:d,qtd:1});
       w.classList.add('hide');desenhaCart();setTimeout(()=>{const q=$$('[data-q]',el).pop();q&&q.select()},0)};
-    S('[data-sug]').onmousedown=e=>{const ir=e.target.closest('[data-irent]');if(ir){e.preventDefault();const txt=S('[data-busca]').value.trim();setTipo('ENTRADA');toast('Cadastre o material novo aqui na Entrada. Depois faça a Entrega.');return abrirNovo(txt)}
-      const bn=e.target.closest('[data-novo]');if(bn){e.preventDefault();return abrirNovo(S('[data-busca]').value.trim())}const b=e.target.closest('[data-cod]');if(!b)return;e.preventDefault();const it=P.est.find(i=>i.codigo===b.dataset.cod);if(!cart.find(c=>c.codigo===it.codigo))cart.push({codigo:it.codigo,material:it.material,qtd:1});S('[data-busca]').value='';S('[data-sug]').classList.add('hide');desenhaCart();setTimeout(()=>{const q=$$('[data-q]',el).pop();q&&q.select()},0)};
-    S('[data-eq]').onchange=()=>{if(tipo==='USO'||tipo==='DEVOLUCAO')cart=[];desenhaCart()};
-    S('[data-limpar]').onclick=()=>{cart=[];desenhaCart()};
-    S('[data-ok]').onclick=async()=>{const b=S('[data-ok]');b.disabled=true;b.textContent='Gravando…';
-      try{const r=await api('movimentar',{tipo,equipe:tipo==='ENTRADA'?'':S('[data-eq]').value,itens:cart.map(c=>c.novo?{novo:c.novo,qtd:c.qtd}:{codigo:c.codigo,qtd:c.qtd}),nota:[S('[data-quem]').value.trim()&&(tipo==='ENTREGA'||tipo==='DEVOLUCAO')?(tipo==='ENTREGA'?'Retirou: ':'Devolveu: ')+S('[data-quem]').value.trim():'',S('[data-nota]').value.trim()].filter(Boolean).join(' · ')});
-        toast(''+TIPO_NOME[tipo]+' registrada: '+r.feitos.map(f=>f.qtd+'× '+f.material).join(', '));
+    S('[data-sug]').onmousedown=e=>{const ir=e.target.closest('[data-irent]');if(ir){e.preventDefault();const txt=S('[data-busca]').value.trim();setTipo('ENTRADA');toast('Cadastre o material novo aqui na Entrada. Depois faça a Saída.');return abrirNovo(txt)}
+      const bn=e.target.closest('[data-novo]');if(bn){e.preventDefault();return abrirNovo(S('[data-busca]').value.trim())}const b=e.target.closest('[data-cod]');if(!b)return;e.preventDefault();const it=EST.find(i=>i.codigo===b.dataset.cod);if(!cart.find(c=>c.codigo===it.codigo))cart.push({codigo:it.codigo,material:it.material,qtd:1});S('[data-busca]').value='';S('[data-sug]').classList.add('hide');desenhaCart();setTimeout(()=>{const q=$$('[data-q]',el).pop();q&&q.select()},0)};
+    S('[data-eq]').onchange=()=>{if(tipo==='DEVOLUCAO')cart=[];desenhaCart()};
+    S('[data-limpar]').onclick=()=>{QR_SAIR='';cart=[];desenhaCart()};
+    S('[data-ok]').onclick=async()=>{const b=S('[data-ok]');
+      if(tipo!=='ENTRADA'&&!dest()){toast(tipo==='SAIDA'?'Escolha para quem é a saída.':'Escolha quem está devolvendo.',true);return S('[data-eq]').focus()}
+      if(cart.some(c=>int(c.qtd)<1))return toast('Coloque a quantidade de cada material.',true);
+      b.disabled=true;b.textContent='Gravando…';
+      const eqp=equipe(),mont=tipo!=='ENTRADA'&&!eqp,tp=tipo==='SAIDA'?(mont?'MONTAGEM':'ENTREGA'):tipo,quem=tipo==='ENTRADA'?'':S('[data-quem]').value.trim(),obs=S('[data-nota]').value.trim();
+      const itens=cart.map(c=>c.novo?{novo:c.novo,qtd:c.qtd}:{codigo:c.codigo,qtd:c.qtd}),nota=[quem&&!(mont&&!SO)?(tipo==='SAIDA'?'Retirou: ':'Devolveu: ')+quem:'',obs].filter(Boolean).join(' · ');
+      try{const r=mont?await api(tipo==='SAIDA'?'baixa_montagem':'devolucao_montagem',{itens,nota,montador:quem}):await api('movimentar',{tipo:tp,equipe:eqp,itens,nota});QR_SAIR='';
+        toast(''+NOME[tipo]+' registrada: '+r.feitos.map(f=>f.qtd+'× '+f.material).join(', '));
         if(cart.some(c=>c.novo))toast('Material novo cadastrado no estoque: '+r.feitos.filter(f=>cart.some(c=>c.novo&&N(c.material)===N(f.material))).map(f=>f.material+' ('+f.codigo+')').join(', '));
         r.feitos.filter(f=>f.abaixo).forEach(f=>toast(''+f.material+' ficou abaixo do mínimo ('+num(f.almox)+').',true));
         // atualiza a tela na hora com o que já sabemos; a planilha recarrega em segundo plano
-        const eq=tipo==='ENTRADA'?'':N(S('[data-eq]').value),agr=new Date(),sal=(DADOS.saldo_equipes=DADOS.saldo_equipes||{});if(eq)sal[eq]=sal[eq]||{};
-        r.feitos.forEach(f=>{const it=(DADOS.estoque||[]).find(x=>N(x.codigo)===N(f.codigo)),q=int(f.qtd);
+        if(r.dados){cart=[];abrir(TELA);return}
+        const eq=N(eqp),agr=new Date(),sal=(DADOS.saldo_equipes=DADOS.saldo_equipes||{});if(eq)sal[eq]=sal[eq]||{};
+        r.feitos.forEach(f=>{const it=(DADOS.estoque||DADOS.materiais_montagem||[]).find(x=>N(x.codigo)===N(f.codigo)),q=int(f.qtd);
           const nv=!it&&cart.find(c=>c.novo&&N(c.material)===N(f.material));if(nv)(DADOS.estoque=DADOS.estoque||[]).push({codigo:f.codigo,material:f.material,categoria:N(nv.novo.categoria)||'OUTROS',unidade:N(nv.novo.unidade)||'UN',quantidade:String(f.almox!=null?f.almox:0),estoque_minimo:nv.novo.estoque_minimo||'',valor_unitario:nv.novo.valor_unitario||'',prateleira:'',posicao:''});
-          if(it)it.quantidade=String(f.almox!=null?f.almox:int(it.quantidade)+({ENTRADA:q,ENTREGA:-q,DEVOLUCAO:q}[tipo]||0));
-          if(eq){const k=N(f.codigo);sal[eq][k]=f.carro!=null?f.carro:(sal[eq][k]||0)+({ENTREGA:q,USO:-q,DEVOLUCAO:-q}[tipo]||0)}
-          (DADOS.movimentacoes=DADOS.movimentacoes||[]).push({data:fdate(agr),hora:agr.toTimeString().slice(0,5),tipo,codigo_material:f.codigo,quantidade:String(q),equipe:eq,responsavel:SESS.usuario.nome||''})});
+          if(it)it.quantidade=String(f.almox!=null?f.almox:int(it.quantidade)+({ENTRADA:q,ENTREGA:-q,MONTAGEM:-q,DEVOLUCAO:q}[tp]||0));
+          if(eq){const k=N(f.codigo);sal[eq][k]=f.carro!=null?f.carro:(sal[eq][k]||0)+({ENTREGA:q,DEVOLUCAO:-q}[tp]||0)}
+          const mv={data:fdate(agr),hora:agr.toTimeString().slice(0,5),tipo:tp,codigo_material:f.codigo,quantidade:String(q),equipe:eq,responsavel:(mont&&!SO&&quem)||SESS.usuario.nome||''};(DADOS.movimentacoes=DADOS.movimentacoes||[]).push(mv);if(mont&&DADOS.baixas_montagem)DADOS.baixas_montagem.push(mv)});
         cart=[];S('[data-nota]').value='';S('[data-quem]').value='';prep();abrir(TELA);
         const sq=window.__sm=(window.__sm||0)+1;api('dados').then(x=>{if(sq!==window.__sm)return;DADOS=x.dados;prep();if(!DEMO)try{localStorage.setItem('fx_'+chaveDados(),JSON.stringify(DADOS))}catch(e){}}).catch(()=>{})}
-      catch(err){toast(err.message,true)}finally{b.textContent='Confirmar '+TIPO_NOME[tipo].toLowerCase();b.disabled=!cart.length}};
-    setTipo('ENTREGA')}},
+      catch(err){toast(err.message,true)}finally{b.textContent='Confirmar '+NOME[tipo].toLowerCase();b.disabled=!cart.length}};
+    setTipo('SAIDA');
+    if(QR_SAIR){const c=QR_SAIR,it=EST.find(i=>N(i.codigo)===N(c));
+      if(it){cart.push({codigo:it.codigo,material:it.material,qtd:1});desenhaCart();setTimeout(()=>{const q=$('[data-q]',el);if(q){q.focus();q.select()}},50)}
+      else if(c!=='GERAL'){QR_SAIR='';toast('O material '+c+' não está na sua lista. Fale com o almoxarifado.',true)}}}},
+  /* ---------- etiquetas com QR (29/12): a câmera do celular abre a saída daquele material ---------- */
+  qr_materiais:{nome:'QR dos materiais',setores:['almoxarifado'],desc:'Etiquetas para colar na prateleira; o QR abre a saída do material',render(el,w){
+    const st=el._st||(el._st={sel:new Set(),cat:'MONTAGEM',tam:'p',busca:''}),cats=[...new Set(P.est.map(i=>i.categoria).filter(Boolean))].sort();
+    if(st.cat&&!cats.some(c=>N(c)===N(st.cat)))st.cat='';
+    el.innerHTML=cardH(w,CAT.qr_materiais,`<div style="font-size:13px;color:var(--ink-2);margin-bottom:12px">Marque os materiais, imprima e cole na prateleira. Quem aponta a câmera do celular cai direto na saída daquele material. O QR não tem senha: no primeiro uso, o celular pede login.</div>
+      <div class="linha"><input data-b placeholder="Buscar material ou código…"><select data-c><option value="">Todas as categorias</option>${cats.map(c=>`<option${N(c)===N(st.cat)?' selected':''}>${esc(c)}</option>`).join('')}</select><select data-t><option value="p">Etiqueta pequena (24 por folha)</option><option value="g">Etiqueta grande (10 por folha)</option></select></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><button class="btn sm" type="button" data-todos>Marcar os da lista</button><button class="btn sm" type="button" data-nada>Desmarcar tudo</button></div>
+      <div class="tbl" style="max-height:480px"><table><thead><tr><th>Material</th><th>Local</th><th class="num">Saldo</th></tr></thead><tbody data-l></tbody></table></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button class="btn pri" type="button" data-imp></button><button class="btn" type="button" data-geral>Cartaz geral “Dar saída”</button></div>`);
+    const S=q=>$(q,el),lista=()=>P.est.filter(i=>(!st.cat||N(i.categoria)===N(st.cat))&&(!st.busca||N(i.material+' '+i.codigo).includes(N(st.busca))));
+    const bt=()=>{S('[data-imp]').textContent=st.sel.size?'Imprimir '+num(st.sel.size)+(st.sel.size===1?' etiqueta':' etiquetas'):'Imprimir etiquetas';S('[data-imp]').disabled=!st.sel.size};
+    const des=()=>{const l=lista();S('[data-l]').innerHTML=l.map(i=>`<tr><td><label style="display:flex;gap:10px;align-items:center;margin:0;font-size:13px;color:var(--ink);cursor:pointer"><input type="checkbox" data-k="${esc(i.codigo)}" style="width:18px;height:18px;min-height:0;flex:none;accent-color:var(--marca)"${st.sel.has(i.codigo)?' checked':''}><span><b>${esc(i.material)}</b><small style="display:block;color:var(--muted);font-weight:400">${esc(i.codigo)}</small></span></label></td><td>${esc([i.prateleira,i.posicao].filter(Boolean).join('-')||'—')}</td><td class="num">${num(i.q)} ${esc(i.unidade)}</td></tr>`).join('')||'<tr><td colspan="3" class="vazio">Nenhum material encontrado.</td></tr>';bt()};
+    S('[data-b]').oninput=e=>{st.busca=e.target.value;des()};S('[data-c]').onchange=e=>{st.cat=e.target.value;des()};S('[data-t]').value=st.tam;S('[data-t]').onchange=e=>{st.tam=e.target.value};
+    S('[data-l]').onchange=e=>{const k=e.target.dataset.k;if(!k)return;e.target.checked?st.sel.add(k):st.sel.delete(k);bt()};
+    S('[data-todos]').onclick=()=>{lista().forEach(i=>st.sel.add(i.codigo));des()};S('[data-nada]').onclick=()=>{st.sel.clear();des()};
+    S('[data-imp]').onclick=()=>imprimirEtiquetas(P.est.filter(i=>st.sel.has(i.codigo)),st.tam);
+    S('[data-geral]').onclick=()=>imprimirEtiquetas(null);
+    des()}},
   frota:{nome:'Frota e KM',setores:['almoxarifado'],desc:'Veículos, status e lançamento de KM',render(el,w){
     const v=(DADOS.veiculos||[]);const hj=fdate(P.hoje);
     el.innerHTML=cardH(w,CAT.frota,v.length?`<div class="tbl"><table><thead><tr><th>Veículo</th><th>Equipe</th><th>Status</th><th class="num">KM atual</th><th>Atualizado</th><th>Lançar KM</th></tr></thead><tbody>${v.map(x=>`<tr><td><b>${esc(x.codigo)}</b> <span style="color:var(--muted)">${esc(x.placa)} · ${esc(x.tipo)}</span></td><td>${esc(x.equipe)}</td><td>${tag(x.status||'—',/MANUT|PARAD/i.test(x.status)?'var(--crit)':'var(--good)')}</td><td class="num">${num(int(x.km_atual))}</td><td>${String(x.ultima_atualizacao||'').startsWith(hj)?tag('hoje','var(--s3)'):esc(x.ultima_atualizacao||'—')}</td><td><div style="display:flex;gap:6px"><input type="number" style="width:110px;height:32px" placeholder="km" data-km="${esc(x.codigo)}"><button class="btn sm" data-kmok="${esc(x.codigo)}">OK</button></div></td></tr>`).join('')}</tbody></table></div>`:'<div class="vazio">Nenhum veículo cadastrado.</div>',null,v.filter(x=>String(x.ultima_atualizacao||'').startsWith(hj)).length+' de '+v.length+' com KM de hoje');
@@ -1752,7 +1792,7 @@ const CAT={
       const nome=nomeSel();if(!String(nome).trim()){toast('Escolha o montador.',true);return}
       const b=S('[data-ok]');b.disabled=true;const d=S('[data-d]').value.split('-');
       try{const r=await api('montagem',{data:d[2]+'/'+d[1]+'/'+d[0],montador:nome,produto:S('[data-p]')?S('[data-p]').value:prods[0],quantidade:q,observacao:S('[data-obs]').value});
-        toast('Produção gravada: '+r.gravado.montador+' · '+num(r.gravado.quantidade)+(P.matMont.length?'. Agora dê baixa no material que você usou.':''));await carregarDados();abrir(TELA)}catch(err){toast(err.message,true);b.disabled=false}}}},
+        toast('Produção gravada: '+r.gravado.montador+' · '+num(r.gravado.quantidade)+(P.matMont.length?'. Agora dê saída no material que você usou.':''));await carregarDados();abrir(TELA)}catch(err){toast(err.message,true);b.disabled=false}}}},
   baixa_montagem:{nome:'Baixa de material da montagem',setores:['montagem','almoxarifado'],desc:'O montador dá baixa só no material que usou; sai do estoque do almoxarifado',render(el,w){
     const L=P.matMont;
     if(!L.length){el.innerHTML=cardH(w,CAT.baixa_montagem,`<div class="vazio">Nenhum material da montagem cadastrado. ${SESS.usuario.setor==='master'?'Cadastre materiais com a categoria MONTAGEM no estoque, ou marque outros em Editor de telas, na aba Marca, metas e mensagens.':'Peça para o almoxarifado cadastrar os materiais com a categoria MONTAGEM.'}</div>`);return}
@@ -1771,11 +1811,11 @@ const CAT={
       const b=S('[data-ok]');b.disabled=true;
       try{const r=await api('baixa_montagem',{itens:it,nota:S('[data-obs]').value,montador:S('[data-quem]')?S('[data-quem]').value.trim():''});toast('Baixa feita: '+r.feitos.map(f=>num(f.qtd)+' '+f.material).join(', '));await carregarDados();abrir(TELA)}
       catch(err){toast(err.message,true);b.disabled=false}}}},
-  baixas_montagem:{nome:'Baixas de material da montagem',setores:['montagem','almoxarifado'],desc:'Quem deu baixa em qual material e quando',render(el,w){
+  baixas_montagem:{nome:'Últimas saídas da montagem',setores:['montagem','almoxarifado'],desc:'Quem deu saída ou devolveu material da montagem e quando',render(el,w){
     const nomes=Object.fromEntries([...P.matMont,...P.est].map(i=>[N(i.codigo),i.material]));
     const hj=fdate(P.hoje),l=P.baixas.slice(0,40);
-    const hoje=P.baixas.filter(r=>r.data===hj).reduce((t,r)=>t+r.q,0);
-    el.innerHTML=cardH(w,CAT.baixas_montagem,l.length?`<div class="tbl" style="max-height:520px"><table><thead><tr><th>Quando</th><th>Material</th><th class="num">Qtd</th></tr></thead><tbody>${l.map(r=>`<tr><td style="white-space:nowrap">${esc(String(r.data).slice(0,5))} ${esc(r.hora||'')}<div style="font-size:11px;color:var(--muted)">${esc(r.responsavel||'')}</div></td><td>${esc(nomes[N(r.codigo_material)]||r.codigo_material)}${r.nota?`<div style="font-size:11px;color:var(--muted)">${esc(r.nota)}</div>`:''}</td><td class="num">${num(r.q)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="vazio">Nenhuma baixa ainda. Quando o montador der baixa no material, aparece aqui.</div>',null,hoje?num(hoje)+' unidades hoje':'nada hoje')}},
+    const hoje=P.baixas.filter(r=>r.data===hj&&r.tipo==='MONTAGEM').reduce((t,r)=>t+r.q,0);
+    el.innerHTML=cardH(w,CAT.baixas_montagem,l.length?`<div class="tbl" style="max-height:520px"><table><thead><tr><th>Quando</th><th>Material</th><th class="num">Qtd</th></tr></thead><tbody>${l.map(r=>`<tr><td style="white-space:nowrap">${esc(String(r.data).slice(0,5))} ${esc(r.hora||'')}<div style="font-size:11px;color:var(--muted)">${esc(r.responsavel||'')}</div></td><td>${esc(nomes[N(r.codigo_material)]||r.codigo_material)}${r.nota?`<div style="font-size:11px;color:var(--muted)">${esc(r.nota)}</div>`:''}</td><td class="num">${r.tipo==='DEVOLUCAO'?'<span style="color:var(--good)">+'+num(r.q)+'<small style="display:block">devolveu</small></span>':num(r.q)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="vazio">Nenhuma saída ainda. Quando alguém der saída para a montagem, aparece aqui.</div>',null,hoje?num(hoje)+' unidades hoje':'nada hoje')}},
   montagem_hoje:{nome:'Montagem de hoje',setores:['montagem'],desc:'Quanto cada montador já fez hoje x meta',render(el,w){
     const c=CFG(),hj=dkey(P.hoje),t={};P.mont.filter(r=>dkey(r.d)===hj).forEach(r=>t[r.m]=(t[r.m]||0)+r.q);
     const nomes=[...new Set([...P.montadores,...Object.keys(t)])];const tot=Object.values(t).reduce((a,b)=>a+b,0);const meta=metaDia(c.meta_por==='setor'?1:nomes.length);
@@ -2019,9 +2059,36 @@ function painelQR(col,x,depois){
       b.textContent='Gerar novo QR';b.disabled=false;x.qr='agora';toast('QR gerado. Imprima o cartaz agora: ele não aparece de novo.')}
     catch(err){toast(err.message,true);b.disabled=false}};
 }
+/* ---------------------------------------------------------------- etiquetas com QR para dar saída (29/12) */
+const linkSair=cod=>location.origin+location.pathname+'?sair='+encodeURIComponent(cod);
+async function imprimirEtiquetas(l,tam){
+  /* a janela abre já no clique, senão o navegador bloqueia */
+  const w=window.open('','_blank');if(!w)return toast('O navegador bloqueou a janela. Libere pop-ups para este site.',true);
+  try{
+    const logo=($('.marca img')||{}).src||'',g=tam==='g';let corpo='';
+    if(l)for(const i of l)corpo+=`<div class="et"><div class="qr">${await svgQR(linkSair(i.codigo),4)}</div><div class="tx"><b>${esc(i.material)}</b><span>${esc(i.codigo)}${i.prateleira?' · '+esc([i.prateleira,i.posicao].filter(Boolean).join('-')):''}</span><em>Aponte a câmera para dar saída</em></div></div>`;
+    else corpo=`<div class="cz"><h1>Pegou material? Dê saída aqui</h1><div class="qr">${await svgQR(linkSair('GERAL'),6)}</div><ol><li>Aponte a câmera do celular para o QR</li><li>Escolha o material e a quantidade</li><li>Toque em <b>Confirmar saída</b></li></ol></div>`;
+    w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiquetas QR · Fixar</title><style>
+@page{size:A4;margin:10mm}*{box-sizing:border-box}body{margin:0;font-family:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;color:#1a1a19;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.fl{display:grid;grid-template-columns:repeat(${g?2:3},1fr);gap:${g?'3mm':'2mm'}}
+.et{height:${g?'52mm':'32mm'};border:.3mm dashed #b5b4ae;border-top:1.2mm solid #C2231D;display:flex;align-items:center;gap:${g?'3mm':'1.5mm'};padding:${g?'2mm':'1mm'};break-inside:avoid;overflow:hidden}
+.et .qr{width:${g?'44mm':'27mm'};flex:none}.qr svg{display:block;width:100%;height:auto}.tx{min-width:0}.tx b{display:block;font-size:${g?'13pt':'8pt'};line-height:1.15;overflow-wrap:anywhere}.tx span{display:block;font-size:${g?'10pt':'7pt'};margin-top:1mm}.tx em{display:block;font-style:normal;color:#6b6a64;font-size:${g?'9pt':'6pt'};margin-top:1mm}
+.topo{display:flex;align-items:center;gap:10px;border-top:6px solid #C2231D;padding-top:14px}.topo img{width:48px;height:48px;object-fit:contain}.topo b{font-size:18px}
+.cz h1{font-size:40px;line-height:1.1;margin:30px 0 24px}.cz .qr{width:330px;margin:0 auto 26px;border:2px solid #1a1a19;border-radius:14px;padding:12px}.cz ol{font-size:20px;line-height:1.7}
+</style></head><body>${l?`<div class="fl">${corpo}</div>`:`<div class="topo">${logo?`<img src="${logo}" alt="">`:''}<b>FIXAR SOLUÇÕES</b></div>${corpo}`}<script>window.onload=()=>setTimeout(()=>print(),300)<\/script></body></html>`);
+    w.document.close();
+  }catch(err){w.close();toast(err.message,true)}
+}
+/* QR lido: guarda o material até a pessoa confirmar, limpar ou sair da tela */
+let QR_SAIR='';
+function abrirSaidaQR(){
+  const st=SESS.usuario.setor==='master'?'almoxarifado':SESS.usuario.setor,t=telasDo(st).find(t=>(t.widgets||[]).some(x=>x.tipo==='form_mov'&&x.visivel!==false));
+  if(!t){QR_SAIR='';toast('O seu acesso não dá saída de material.',true);return false}
+  const q=QR_SAIR;abrir(st+'::'+t.id);QR_SAIR=q;return true;
+}
 function cartazQR(nome,svg){
   const logo=($('.marca img')||{}).src||'';const w=window.open('','_blank');if(!w){toast('O navegador bloqueou a janela. Libere pop-ups para este site.',true);return}
-  w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Cartaz · baixa de material</title><style>
+  w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Cartaz · saída de material</title><style>
   @page{size:A4;margin:14mm}*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1a1a19}
   .faixa{height:6px;background:linear-gradient(90deg,#76180E,#C2231D 55%,#76180E)}.top{display:flex;align-items:center;gap:12px;padding:18px 0 8px}
   .top img{width:48px;height:48px;border-radius:9px;border:1px solid #ddd;object-fit:contain}.top b{font-size:18px;font-weight:800;display:block}.top span{font-size:12px;color:#6b6a64}
@@ -2030,9 +2097,9 @@ function cartazQR(nome,svg){
   .cap{text-align:center;font-size:15px;color:#4a4945;margin-bottom:28px}ol{font-size:18px;line-height:1.6;padding-left:26px;margin:0}ol b{font-weight:700}
   .rod{margin-top:30px;font-size:12px;color:#898781;border-top:1px solid #ddd;padding-top:10px}</style></head><body>
   <div class="faixa"></div><div class="top">${logo?`<img src="${logo}">`:''}<div><b>FIXAR SOLUÇÕES</b><span>Central de Operações</span></div></div>
-  <h1>Não esqueça de dar baixa no material</h1><p class="sub">Lançou a produção? Agora dê baixa só no material que você usou.</p>
+  <h1>Pegou material? Dê saída</h1><p class="sub">Lance a produção do dia e dê saída só no material que você pegou.</p>
   <div class="qr">${svg}</div><div class="cap">Escaneie com a câmera do celular para entrar no Fixar Central<br><b>acesso rápido: ${esc(nome)}</b></div>
-  <ol><li>Escaneie o QR code</li><li>Abra <b>Lançar produção</b> e grave quantas montou hoje</li><li>No quadro <b>Baixa de material</b>, coloque quanto usou e clique em <b>Dar baixa</b></li></ol>
+  <ol><li>Escaneie o QR code</li><li>Abra <b>Lançar produção</b> e grave quantas montou hoje</li><li>Abra <b>Dar saída de material</b>, escolha o que pegou e toque em <b>Confirmar saída</b></li></ol>
   <div class="rod">Dúvidas: fale com o almoxarifado.</div><script>window.onload=()=>setTimeout(()=>print(),300)<\/script></body></html>`);
   w.document.close();
 }
@@ -2041,6 +2108,8 @@ function cartazQR(nome,svg){
 document.addEventListener('input',e=>{if(e.target&&e.target.closest&&e.target.closest('#main'))window.__mexeu=true},true);
 abertura(async()=>{
   if(DEMO||store.get('sessao_v')!==2){store.del('sessao');store.set('sessao_v',2)}
+  const qsm=new URLSearchParams(location.search).get('sair');
+  if(qsm&&/^[\w-]{1,30}$/.test(qsm)){QR_SAIR=qsm.toUpperCase();try{history.replaceState(null,'',location.pathname)}catch(e){}}
   const qrc=new URLSearchParams(location.search).get('acesso');
   if(qrc){try{history.replaceState(null,'',location.pathname)}catch(e){}
     try{const r=await api('login_qr',{chave:qrc});store.set('sessao',{token:r.token});try{sessionStorage.setItem('fx_sessao',JSON.stringify({token:r.token}))}catch(e){}}
@@ -2056,7 +2125,7 @@ abertura(async()=>{
       juntar(await pDados,false);abrirApp();return}
     catch(e){SESS=null;store.del('sessao')}
   }
-  telaLogin();
+  telaLogin();if(QR_SAIR)toast('Entre com o seu usuário para dar saída no material.');
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#lado').classList.remove('aberto')});
 $$('#modoTela [data-m]').forEach(b=>b.onclick=()=>{try{localStorage.setItem('fx_modo_tela',b.dataset.m)}catch(e){}aplicarModo();$('#lado').classList.remove('aberto');if(SESS&&TELA)abrir(TELA);toast(b.dataset.m==='auto'?'Modo automático: o site escolhe pelo tamanho da tela.':b.dataset.m==='cel'?'Modo celular ligado.':'Modo computador ligado.')});
