@@ -505,6 +505,7 @@ function layoutPadrao(){return{
       {id:'t_intel',nome:'Estoque inteligente',icone:'gauge',widgets:[W('estoque_inteligente')]},
       {id:'t_lancar',nome:'Lançar movimento',icone:'swap',widgets:[W('form_mov',{largura:'doisTercos'}),W('ultimas_mov',{largura:'terco',titulo:'Últimos lançamentos'})]},
       {id:'t_baixam',nome:'Baixa da montagem',icone:'clip',widgets:[W('baixa_montagem',{largura:'doisTercos'}),W('baixas_montagem',{largura:'terco'})]},
+      {id:'t_plano',nome:'Planejamento de Montagem',icone:'gauge',widgets:[W('plano_montagem')]},
       {id:'t_saidas',nome:'Relatório de saídas',icone:'chart',widgets:[W('rel_saidas')]},
       {id:'t_estoque',nome:'Estoque e valores',icone:'box',widgets:[W('valor_estoque'),W('tabela_estoque')]},
       {id:'t_func',nome:'Estoque por funcionário',icone:'users',widgets:[W('funcionario_itens',{largura:'doisTercos'}),W('entregar_funcionario',{largura:'terco'})]},
@@ -547,6 +548,9 @@ function mesclar(l){const p=layoutPadrao();if(!l||typeof l!=='object')return p;
     const ini=al.telas.find(t=>t.id==='t_inicio');
     if(ini&&!(ini.widgets||[]).some(w=>w.tipo==='acaba_logo')){ini.widgets=ini.widgets||[];const k=ini.widgets.findIndex(w=>w.tipo==='em_falta');ini.widgets.splice(k>=0?k+1:ini.widgets.length,0,W('acaba_logo',{largura:'metade'}));const um=ini.widgets.find(w=>w.tipo==='ultimas_mov');if(um&&(!um.largura||um.largura==='cheia'))um.largura='metade'}}
   mig.estoque_int=1;
+  /* planejamento de montagem (28/12): entra uma vez no menu do almoxarifado, depois da Baixa da montagem */
+  if(!mig.plano_mont&&al&&al.telas&&!al.telas.some(t=>(t.widgets||[]).some(w=>w.tipo==='plano_montagem'))){const ix=al.telas.findIndex(t=>t.id==='t_baixam');al.telas.splice(ix>=0?ix+1:al.telas.length,0,{id:'t_plano',nome:'Planejamento de Montagem',icone:'gauge',widgets:[W('plano_montagem')]})}
+  mig.plano_mont=1;
   return{versao:2,mig,marca:Object.assign(p.marca,l.marca||{}),mensagens:Array.isArray(l.mensagens)?l.mensagens:[],config:Object.assign(p.config,l.config||{}),setores:set}}
 const CFG=()=>LAYOUT.config||{meta:25,meta_por:'montador',produtos:['MONTAGEM'],dias_aviso:30};
 
@@ -1072,6 +1076,66 @@ async function gerarPlanilhaFixar(lista){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='ESTOQUE FIXAR - '+dd.replace(/\//g,'-')+'.xlsx';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);
   return itens.length;
 }
+/* ---------------------------------------------------------------- planejamento de montagem (28/12) */
+/* receita da caixa tanquinho: quanto vai de cada material em UMA caixa. d = miúdo, recebe a reserva para perdas.
+   O master muda a quantidade na própria tela; o que ele salvar fica em LAYOUT.config.plan_mont e vale para todos. */
+const PM_CAIXA='MAT1001';
+const PM_RECEITA=[
+  {c:['MAT1236'],n:'PORTINHOLA',q:1},{c:['MAT1237'],n:'DISJUNTOR',q:1},{c:['MAT1238'],n:'BLOQ DISJUNTOR',q:1},
+  {c:['MAT1228','MAT1229','MAT1230','MAT1231','MAT1232','MAT1233','MAT1234','MAT1235'],n:'BR LOCK (A até H)',q:1},
+  {c:['MAT1246'],n:'CABO BR LOCK',q:1},{c:['MAT1227'],n:'FECHADURA',q:1},{c:['MAT1247'],n:'PARAF DA FECHADURA M4X10',q:2,d:1},
+  {c:['MAT1241'],n:'MANGUEIRA DA FECHADURA',q:1},{c:['MAT1252'],n:'TRANCA ELETRÔNICA',q:1},
+  {c:['MAT1243'],n:'PARAFUSO ANTI-FURTO (P)',q:2,d:1},{c:['MAT1239'],n:'PARAF ANTI-FURTO (G)',q:4,d:1},
+  {c:['MAT1242'],n:'PARAFUSO CONTINGÊNCIA',q:1,d:1},{c:['MAT1249'],n:'KIT PARAFUSO',q:1,d:1},{c:['MAT1250'],n:'REBITE SX',q:4,d:1},
+  {c:['MAT1240'],n:'FITAS (PORTINHOLA)',q:1,d:1},{c:['MAT1244'],n:'PRENSA CABO 3/4',q:1},{c:['MAT1251'],n:'TERMINAL ILHÓS 10-12 RED',q:2,d:1}];
+const pmPadrao=()=>({prontas:0,alvo:null,meta:int(CFG().meta)||25,reserva:0,q:{},p:{}});
+const pmSalvo=()=>{const s=CFG().plan_mont||{};return{...pmPadrao(),...s,q:{...s.q},p:{...s.p}}};
+/* faz a conta: S = {prontas, alvo (null = todas as vazias), meta, reserva, q:{código:por caixa}, p:{código:já pedido}} */
+function calcPlanoMont(S){
+  const por={};P.est.forEach(i=>por[N(i.codigo)]=i);
+  const usados=new Set(PM_RECEITA.flatMap(r=>r.c));
+  const base=PM_RECEITA.concat(P.est.filter(i=>N(i.categoria)==='MONTAGEM'&&!usados.has(N(i.codigo))).map(i=>({c:[N(i.codigo)],n:i.material,q:0})));
+  const cx=por[PM_CAIXA],caixas=cx?Math.max(0,cx.q):0,vazias=Math.max(0,caixas-S.prontas),alvo=S.alvo==null?vazias:S.alvo;
+  const itens=base.map(r=>{
+    const l=r.c.map(c=>por[c]).filter(Boolean),k=r.c[0],q=S.q[k]??r.q,ped=S.p[k]||0,sal=l.reduce((t,i)=>t+Math.max(0,i.q),0);
+    const preciso=Math.ceil(alvo*q*(100+(r.d?S.reserva:0))/100);
+    const precos=l.map(i=>flo(i.valor_unitario)).filter(Boolean),vu=precos.length?Math.max(...precos):0;
+    return{k,nome:r.c.length>1||!l[0]?r.n:l[0].material,codigo:r.c.length>1?r.c[0]+' a '+r.c[r.c.length-1].slice(-4):k,unidade:(l[0]||{}).unidade||'UN',categoria:(l[0]||{}).categoria||'MONTAGEM',
+      falta:!l.length,q,sal,ped,preciso,da:q?Math.floor(sal/q):Infinity,pedir:q?Math.max(0,preciso-sal-ped):0,vu}});
+  const na=itens.filter(i=>i.q),mat=na.length?Math.min(...na.map(i=>i.da)):0,hoje=Math.min(mat,vazias);
+  return{itens,caixas,achouCaixa:!!cx,vazias,alvo,mat,hoje,trava:mat<vazias?na.filter(i=>i.da===mat):[],pedir:na.filter(i=>i.pedir),fora:itens.filter(i=>!i.q)};
+}
+/* relatório do pedido: mesmo padrão da Planilha Fixar (logo, cores, zebra, situação e total), com as colunas do planejamento */
+async function gerarPlanilhaPlanoMont(R){
+  const JSZip=await carregaJSZip(),h=new Date(),p2=n=>String(n).padStart(2,'0');
+  const dd=p2(h.getDate())+'/'+p2(h.getMonth()+1)+'/'+h.getFullYear();
+  const logo=(((($('.marca img')||{}).src)||'').match(/^data:image\/png;base64,(.+)$/)||[])[1]||'',nome=(SESS&&SESS.usuario&&SESS.usuario.nome)||'';
+  const itens=R.itens.slice().sort((a,b)=>(!a.q)-(!b.q)||(!a.pedir)-(!b.pedir)||String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+  const X=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const str=(r,s,v)=>`<c r="${r}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${X(v)}</t></is></c>`;
+  const nm=(r,s,v)=>`<c r="${r}" s="${s}"><v>${v}</v></c>`,fm=(r,s,f,v)=>`<c r="${r}" s="${s}"><f>${X(f)}</f><v>${v}</v></c>`,vz=(r,s)=>`<c r="${r}" s="${s}"/>`;
+  const C='ABCDEFGHIJKL'.split(''),H=['Código','Material','Categoria','Und.','Saldo','Por caixa','Preciso','Já pedido','Pedir','Situação','Valor unit.','Valor do pedido'],L0=6;
+  const sub='Fixar Soluções · Central de Operações · emitido em '+dd+' às '+p2(h.getHours())+':'+p2(h.getMinutes())+(nome?' por '+nome:'')+' · para montar '+num(R.alvo)+' caixas tanquinho';
+  let rows=`<row r="1" ht="5" customHeight="1">${C.map(c=>vz(c+1,1)).join('')}</row><row r="2" ht="30" customHeight="1">${str('B2',2,'Pedido de material de montagem')}</row><row r="3" ht="18" customHeight="1">${str('B3',3,sub)}</row><row r="4" ht="12" customHeight="1"/>`;
+  rows+=`<row r="5" ht="24" customHeight="1">${H.map((t,k)=>str(C[k]+5,k===9?25:k>=4?5:4,t)).join('')}</row>`;
+  let tot=0;
+  itens.forEach((i,k)=>{const r=L0+k,z=k%2,t=(c)=>str(c+r,21+z,'—');tot+=i.pedir*i.vu;
+    const sit=!i.q?['Conferir à parte',13]:i.pedir?['Falta',14]:i.sal<i.preciso?['Já pedido',13]:['OK',12];
+    rows+=`<row r="${r}" ht="20" customHeight="1">`+str('A'+r,6+z,i.codigo)+str('B'+r,19+z,i.nome)+str('C'+r,6+z,i.categoria)+str('D'+r,6+z,i.unidade)+nm('E'+r,8+z,i.sal)+
+      (i.q?nm('F'+r,8+z,i.q)+nm('G'+r,8+z,i.preciso)+nm('H'+r,8+z,i.ped)+fm('I'+r,8+z,`MAX(0,G${r}-E${r}-H${r})`,i.pedir):t('F')+t('G')+t('H')+t('I'))+str('J'+r,sit[1],sit[0])+
+      (i.vu?nm('K'+r,10+z,i.vu):t('K'))+(i.vu&&i.q?fm('L'+r,10+z,`I${r}*K${r}`,Math.round(i.pedir*i.vu*100)/100):t('L'))+'</row>'});
+  const Lf=L0+itens.length-1,T=Lf+1,F=T+2,n=R.pedir.length;
+  rows+=`<row r="${T}" ht="22" customHeight="1">${str('A'+T,15,'Total')}${str('B'+T,15,n+(n===1?' material para pedir':' materiais para pedir'))}${C.slice(2,11).map(c=>vz(c+T,15)).join('')}${fm('L'+T,17,`SUM(L${L0}:L${Lf})`,Math.round(tot*100)/100)}</row><row r="${F}">${str('A'+F,18,'Fixar Soluções · Central de Operações · gerado pelo sistema')}</row>`;
+  const arq=montarArquivosPlanilhaFixar([{codigo:'',material:'',categoria:'',unidade:'',q:0,min:0,vu:0}],{logo,sub});
+  const S1='xl/worksheets/sheet1.xml',W1='xl/workbook.xml',larg=[19,40,13,7,10,10,10,10,10,17,13,16];
+  arq[S1]=arq[S1].replace(/<dimension ref="[^"]*"\/>/,`<dimension ref="A1:L${F}"/>`).replace(/<cols>[\s\S]*<\/cols>/,`<cols>${larg.map((w,k)=>`<col min="${k+1}" max="${k+1}" width="${w}" customWidth="1"/>`).join('')}</cols>`)
+    .replace(/<sheetData>[\s\S]*<\/sheetData>/,()=>`<sheetData>${rows}</sheetData>`).replace(/<autoFilter ref="[^"]*"\/>/,`<autoFilter ref="A5:L${Lf}"/>`);
+  arq[W1]=arq[W1].replace('name="Estoque" sheetId','name="Pedido" sheetId').replace(/Estoque!\$A\$5:\$J\$\d+/,()=>`Pedido!$A$5:$L$${Lf}`).replace('Estoque!$5:$5',()=>'Pedido!$5:$5');
+  const zip=new JSZip();Object.entries(arq).forEach(([f,c])=>typeof c==='string'?zip.file(f,c):zip.file(f,c.base64,{base64:true}));
+  const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='PEDIDO MONTAGEM FIXAR - '+dd.replace(/\//g,'-')+'.xlsx';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);
+  return n;
+}
 /* ---------------------------------------------------------------- estoque inteligente (11/12) */
 /* saídas do almoxarifado = o que tira saldo do estoque geral (entrega p/ equipe ou funcionário e baixa da montagem) */
 const SAI_ALMOX=['ENTREGA','SAIDA','MONTAGEM'];
@@ -1534,6 +1598,56 @@ const CAT={
       const txt='*PEDIDO DE MATERIAL · FIXAR*\n'+fdate(P.hoje)+'\n\n'+l.map(i=>'• '+num(i.sug)+(i.unidade?' '+i.unidade:'')+' — '+i.material+' ('+i.codigo+')').join('\n')+(totSel?'\n\nValor estimado: '+reais(totSel):'');
       try{await navigator.clipboard.writeText(txt);toast('Pedido copiado. É só colar no WhatsApp ou no e-mail.')}catch(e){prompt('Copie o pedido:',txt)}};
     const im=$('[data-imp]',el);if(im)im.onclick=()=>{const l=marcados();if(!l.length)return toast('Marque pelo menos um material.',true);imprimirPedido(l,cfg)}}},
+  /* ---------- planejamento de montagem (28/12): saldo do estoque x receita da caixa tanquinho ---------- */
+  plano_montagem:{nome:'Planejamento de Montagem',setores:['almoxarifado'],desc:'Quantas caixas dá para montar, quem trava e quanto pedir de cada material',render(el,w){
+    const mestre=SESS.usuario.setor==='master',S=el._st||(el._st=pmSalvo());let R=calcPlanoMont(S);
+    const cp=(k,rot,dica)=>`<div><label>${rot}</label><input type="number" min="0" step="1" inputmode="numeric" data-pm="${k}"><small style="display:block;color:var(--muted);margin-top:3px">${dica}</small></div>`;
+    el.innerHTML=`<div class="kpis" style="margin-bottom:12px" data-kp></div>`+cardH(w,CAT.plano_montagem,`
+      <div class="linha">${cp('prontas','Caixas já prontas','<span data-cx></span>')}${cp('alvo','Quantas quero montar','vazio = todas as vazias')}${cp('meta','Meta por dia','caixas montadas')}${cp('reserva','Reserva para perdas (%)','só parafuso, rebite, terminal e fita')}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px" data-rap>${[250,500,1000].map(n=>`<button class="btn sm" type="button" data-n="${n}">${num(n)} caixas</button>`).join('')}<button class="btn sm" type="button" data-n="">Todas as vazias</button></div>
+      <div data-av style="color:var(--warn);font-size:13px;margin-bottom:12px" class="hide"></div>
+      <div class="tbl" style="max-height:none"><table><thead><tr><th>Material</th><th class="num">Por caixa</th><th class="num">Saldo</th><th class="num">Já pedido</th><th class="num">Dá para</th><th class="num">Preciso</th><th class="num">Pedir</th></tr></thead><tbody data-tb></tbody></table></div>
+      <div style="font-size:12px;color:var(--muted);margin-top:10px">O saldo vem do estoque: grave o Inventário e esta tela se atualiza. Material com “Por caixa” em zero fica fora da conta e sai no relatório como “Conferir à parte”.${mestre?'':' O que você mudar aqui é só simulação.'}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button class="btn pri" type="button" data-xp title="Pedido no padrão da Planilha Fixar">${ico('down')}Planilha Fixar do pedido</button><button class="btn" type="button" data-xe title="Controle de estoque só com os materiais de montagem e a caixa tanquinho">${ico('down')}Planilha Fixar do estoque</button><button class="btn" type="button" data-cop>${ico('clip')}Copiar pedido</button>${mestre?'<button class="btn" type="button" data-sv>Salvar planejamento</button>':''}</div>`,
+      `<button class="btn sm" type="button" data-inv>${ico('clip',14)} Abrir inventário</button>`);
+    const tb=$('[data-tb]',el);
+    const linhas=()=>{tb.innerHTML=R.itens.slice().sort((a,b)=>a.da-b.da||(a.nome<b.nome?-1:1)).map(i=>`<tr data-k="${esc(i.k)}"><td><b>${esc(i.nome)}</b> <span data-tr class="hide">${tag('trava a montagem','var(--crit)')}</span>${i.falta?tag('não está no estoque','var(--warn)'):''}<div style="font-size:11px;color:var(--muted)">${esc(i.codigo)}</div></td>
+      <td class="num">${mestre?`<input type="number" min="0" step="1" inputmode="numeric" data-c="q" value="${i.q}" style="width:64px;text-align:right">`:num(i.q)}</td><td class="num">${num(i.sal)} ${esc(i.unidade)}</td>
+      <td class="num"><input type="number" min="0" step="1" inputmode="numeric" data-c="p" value="${i.ped||''}" placeholder="0" style="width:84px;text-align:right"></td><td class="num" data-da></td><td class="num" data-pr></td><td class="num" data-pe></td></tr>`).join('')};
+    const conta=()=>{R=calcPlanoMont(S);
+      const m=Math.max(1,S.meta),d=Math.floor(R.hoje/m),t=Math.ceil(R.alvo/m),n=R.pedir.length,v=R.pedir.reduce((x,i)=>x+i.pedir*i.vu,0);
+      $('[data-kp]',el).innerHTML=kpi('box',R.trava.length?'var(--crit)':'var(--good)','Dá para montar hoje',num(R.hoje)+(R.hoje===1?' caixa':' caixas'),d<1?'menos de 1 dia na meta':d===1?'1 dia na meta':num(d)+' dias na meta')+
+        kpi('alert',R.trava.length?'var(--crit)':'var(--good)','Quem trava',R.trava.length?`<span style="font-size:16px">${esc(R.trava.map(i=>i.nome).join(', '))}</span>`:'Nenhum',R.trava.length?'acaba primeiro':'o limite são as caixas vazias')+
+        kpi('clip','var(--s1)','Caixas vazias',num(R.vazias),num(R.alvo)+' para montar, '+num(t)+(t===1?' dia':' dias'))+kpi('swap','var(--warn)','Materiais para pedir',num(n),v?(R.pedir.every(i=>i.vu)?'valor estimado ':'só dos que têm preço: ')+reais(v):'');
+      $('[data-cx]',el).textContent=R.achouCaixa?num(R.caixas)+' caixas no estoque':'caixa tanquinho não achada no estoque';
+      const av=$('[data-av]',el);av.textContent=R.alvo>R.vazias?`Só há ${num(R.vazias)} caixas vazias. Faltam ${num(R.alvo-R.vazias)} caixas tanquinho.`:'';av.classList.toggle('hide',!av.textContent);
+      $$('[data-n]',el).forEach(b=>{b.style.borderColor=(b.dataset.n===''?S.alvo==null:S.alvo===+b.dataset.n)?'var(--ink-2)':''});
+      R.itens.forEach(i=>{const r=$$('tr',tb).find(x=>x.dataset.k===i.k);if(!r)return;
+        $('[data-tr]',r).classList.toggle('hide',!R.trava.includes(i));
+        const p=R.alvo?Math.min(100,i.da/R.alvo*100):100;
+        $('[data-da]',r).innerHTML=i.q?`${num(i.da)}<div class="hbar-tr" style="height:4px;margin-top:4px"><i style="width:${p}%;background:${p>=100?'var(--good)':p>=50?'var(--warn)':'var(--crit)'}"></i></div>`:'—';
+        $('[data-pr]',r).textContent=i.q?num(i.preciso):'—';
+        $('[data-pe]',r).innerHTML=!i.q?'—':i.pedir?`<b>${num(i.pedir)}</b>`:'<span style="color:var(--good)">não precisa</span>'})};
+    const campos=()=>['prontas','alvo','meta','reserva'].forEach(k=>$(`[data-pm=${k}]`,el).value=S[k]??'');
+    campos();linhas();conta();
+    const lim=v=>Math.max(0,int(v));
+    $$('[data-pm]',el).forEach(i=>i.oninput=()=>{const k=i.dataset.pm;S[k]=k==='alvo'&&i.value===''?null:k==='reserva'?Math.min(100,lim(i.value)):lim(i.value);conta()});
+    $$('[data-n]',el).forEach(b=>b.onclick=()=>{S.alvo=b.dataset.n===''?null:+b.dataset.n;campos();conta()});
+    tb.oninput=e=>{const c=e.target.dataset.c;if(!c)return;const k=e.target.closest('tr').dataset.k,v=lim(e.target.value);if(c==='p'&&!v)delete S.p[k];else S[c][k]=v;conta()};
+    $('[data-inv]',el).onclick=()=>{const t=telasDo('almoxarifado').find(t=>(t.widgets||[]).some(x=>x.tipo==='inventario'));t?abrir((mestre?'almoxarifado':SESS.usuario.setor)+'::'+t.id):toast('A tela de Inventário não está no menu.',true)};
+    const gera=(b,f,ok)=>b.onclick=async()=>{const t=b.innerHTML;b.disabled=true;b.textContent='Gerando…';try{toast(ok(await f()))}catch(err){toast('Não deu para gerar a planilha: '+err.message,true)}finally{b.disabled=false;b.innerHTML=t}};
+    gera($('[data-xp]',el),()=>gerarPlanilhaPlanoMont(R),n=>'Planilha do pedido gerada: '+num(n)+(n===1?' material para pedir.':' materiais para pedir.'));
+    gera($('[data-xe]',el),()=>gerarPlanilhaFixar(P.est.filter(i=>N(i.categoria)==='MONTAGEM'||N(i.codigo)===PM_CAIXA)),n=>'Planilha gerada com '+num(n)+' itens.');
+    $('[data-cop]',el).onclick=async()=>{if(!R.pedir.length)return toast('Nada para pedir: o material cobre essas caixas.');
+      const txt='*PEDIDO DE MATERIAL DE MONTAGEM · FIXAR*\n'+fdate(P.hoje)+'\nPara montar '+num(R.alvo)+' caixas tanquinho\n\n'+R.pedir.slice().sort((a,b)=>b.pedir-a.pedir).map(i=>'• '+num(i.pedir)+' '+i.unidade+' — '+i.nome+' ('+i.codigo+')').join('\n')+(R.fora.length?'\n\nConferir à parte: '+R.fora.map(i=>i.nome).join(', '):'');
+      try{await navigator.clipboard.writeText(txt);toast('Pedido copiado. É só colar no WhatsApp ou no e-mail.')}catch(e){prompt('Copie o pedido:',txt)}};
+    const sv=$('[data-sv]',el);if(sv)sv.onclick=async()=>{sv.disabled=true;sv.textContent='Salvando…';
+      try{/* pega o layout mais novo do servidor antes de gravar, para não desfazer mudança feita em outro aparelho */
+        const r=await api('eu'),L=mesclar(r.layout),plano=JSON.parse(JSON.stringify(S));L.config.plan_mont=plano;
+        await api('layout_salvar',{layout:L});LAYOUT=mesclar(JSON.parse(JSON.stringify(L)));store.set('layout_cache',L);
+        if(ED){if(ED_SUJO&&ED.config)ED.config.plan_mont=plano;else ED=null}
+        window.__mexeu=false;toast('Planejamento salvo. Vale para todos os aparelhos.')}
+      catch(err){toast(err.message,true)}finally{sv.disabled=false;sv.textContent='Salvar planejamento'}}}},
   acaba_logo:{nome:'Acabam em breve',setores:['almoxarifado'],desc:'Materiais que acabam nos próximos dias, pelo consumo médio',render(el,w){
     const cfg=Object.assign({jan:30,prazo:7,cobre:30,parado:60},store.get('ei_cfg')||{});
     const A=intelEstoque(cfg),l=A.itens.filter(i=>i.dias!=null&&i.dias<=15).sort((a,b)=>a.dias-b.dias).slice(0,12);
